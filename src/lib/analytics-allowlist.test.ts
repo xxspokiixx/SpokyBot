@@ -78,7 +78,7 @@ describe("app, role and key lists", () => {
       openai: "openai", anthropic: "anthropic", xai: "xai", openrouter: "openrouter", mistral: "mistral", cerebras: "cerebras", groq: "groq",
       greenference: "greenference", meta: "meta", deepseek: "deepseek", opencodeGo: "opencode_go", openaiCompat: "openai_compat", liveKey: "openai_live",
       elevenlabs: "elevenlabs", fishAudio: "fish_audio", box: "boat", composio: "composio", treg: "treg", jev: "jev",
-      openrouterHelper: "openrouter_decider", imageOpenai: "openai_image", postiz: "postiz",
+      openrouterHelper: "openrouter_decider", imageOpenai: "openai_image", postiz: "postiz", nvidia: "nvidia",
     });
     for (const provider of Object.values(rows)) expect(KEY_PROVIDER).toContain(provider);
   });
@@ -90,6 +90,7 @@ describe("app, role and key lists", () => {
       onePasswordToken: "onepassword", composioApiKey: "composio", openaiApiKey: "openai", anthropicApiKey: "anthropic",
       openrouterApiKey: "openrouter", mistralApiKey: "mistral", cerebrasApiKey: "cerebras", groqApiKey: "groq", greenferenceApiKey: "greenference", metaApiKey: "meta",
       deepseekApiKey: "deepseek",
+      nvidiaApiKey: "nvidia",
     };
     expect(Object.keys(expected).sort()).toEqual(Object.keys(CREDENTIAL_TARGETS).sort());
     for (const [target, provider] of Object.entries(expected)) expect(credentialProvider(target)).toBe(provider);

@@ -71,7 +71,11 @@ describe("Settings full backups", () => {
     expect(fixture.api).toHaveBeenCalledTimes(2); // one status, one export
     const [path, init] = fixture.api.mock.calls[1];
     expect(path).toBe("/api/workspace-backup/export");
-    expect(JSON.parse(init.body)).toEqual({ password: "correct horse battery", clientState: { "omb-drafts": "private draft" } });
+    expect(JSON.parse(init.body)).toEqual({
+      password: "correct horse battery",
+      clientState: { "omb-drafts": "private draft" },
+      categories: ["bots", "groups", "threads", "messages", "files", "config", "routines", "webhooks"],
+    });
     expect(link.href).toBe("/api/workspace-backup/download/download-id");
     expect(link.click).toHaveBeenCalledOnce();
     expect([...storage.values()]).not.toContain("correct horse battery");
@@ -91,11 +95,12 @@ describe("Settings full backups", () => {
     view = render();
     const replace = () => render().nodes.find((node) => node.type === "button" && node.props.children === "Replace installation")!;
     const checkboxes = () => render().nodes.filter((node) => node.type === "input" && node.props.type === "checkbox");
-    expect(checkboxes()).toHaveLength(8);
+    // Export and restore each offer the same eight categories.
+    expect(checkboxes()).toHaveLength(16);
     expect(replace().props.disabled).toBe(false);
     for (const box of checkboxes()) change(box, "");
     expect(replace().props.disabled).toBe(true);
-    change(checkboxes()[0], "");
+    change(checkboxes()[8], ""); // the first restore category, after the eight export checkboxes
     expect(replace().props.disabled).toBe(false);
     fixture.api.mockResolvedValueOnce({ restartRequired: true, restoreId: "stage-id" });
     replace().props.onClick!(); await flush();

@@ -1,4 +1,4 @@
-// Bundles each harness-server entry point into a self-contained ESM file: the
+// Bundles the harness-server entry points into ESM under dist-server: the
 // packaged app ships no node_modules. Entry points keep their exact relative
 // paths under dist-server, where the server locates each proxy by path.
 import { build } from "esbuild";
@@ -28,7 +28,8 @@ const NODE_REQUIRE = {
   js: 'import { createRequire as __ombCreateRequire } from "node:module";\nconst require = __ombCreateRequire(import.meta.url);',
 };
 
-// Every file run as its own process.
+// Entry points that live together under dist-server and share chunks. Splitting defers the heavy optional
+// dependencies until a route needs them instead of parsing them in every process.
 const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
@@ -36,8 +37,6 @@ const ENTRY_POINTS = [
   "openmausbot.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
-  // the OMB Cloud Pro home image's entry point
-  "cloud-home-start.ts",
   // the container image's entry point
   "server-launcher.ts",
   // Imported directly by the packaged smoke probes. An explicit root sibling,
@@ -57,25 +56,48 @@ const ENTRY_POINTS = [
   "drivers/agents-proxy.ts",
   "drivers/dweb-proxy.ts",
   "drivers/phone-proxy.ts",
-  // the bot box (server/bot-box): the in-box bridge, the probe the self-check runs inside a box, and the check by hand
-  "bot-box/box-bridge.ts",
-  "bot-box/box-probe.ts",
+  // the bot box self-check, run by hand or by the installer in this tree
   "bot-box/box-check.ts",
 ];
 
+// Copied alone to a remote host or run inside an isolated sandbox, so they cannot depend on a shared chunk.
+const STANDALONE_ENTRIES = [
+  // the OMB Cloud Pro home image's entry point
+  "cloud-home-start.ts",
+  "bot-box/box-bridge.ts",
+  "bot-box/box-probe.ts",
+];
+
+// Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
+const MINIFY_OPTIONS = { minifyWhitespace: true, minifySyntax: true, lineLimit: 500 };
+
 await build({
   entryPoints: ENTRY_POINTS.map((entry) => join(server, entry)),
+  bundle: true,
+  splitting: true,
+  chunkNames: "[name]-[hash]",
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  outbase: server,
+  outdir: join(root, "dist-server"),
+  ...MINIFY_OPTIONS,
+  // Written after tsc, replacing its output for these entry points.
+  allowOverwrite: true,
+  logLevel: "info",
+  plugins: [yamlEsmPlugin, serverLocalePlugin],
+  banner: NODE_REQUIRE,
+});
+
+await build({
+  entryPoints: STANDALONE_ENTRIES.map((entry) => join(server, entry)),
   bundle: true,
   platform: "node",
   target: "node20",
   format: "esm",
   outbase: server,
   outdir: join(root, "dist-server"),
-  // Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
-  minifyWhitespace: true,
-  minifySyntax: true,
-  lineLimit: 500,
-  // Written after tsc, replacing its output for these entry points.
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
   plugins: [yamlEsmPlugin, serverLocalePlugin],
