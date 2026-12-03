@@ -184,15 +184,12 @@ class MainActivity : Activity() {
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(view, false)
-        // The phone's bundle is replaced on every VERSION change, but the
-        // WebView's HTTP cache would otherwise keep serving the previous JS.
-        view.clearCache(true)
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            // The phone's bundle is replaced on every VERSION change; never serve
-            // a stale JS chunk from the WebView's cache over it.
-            cacheMode = WebSettings.LOAD_NO_CACHE
+            // The local server marks index.html no-cache and content-hashed /assets/* immutable, so a new
+            // bundle is picked up from the page while its chunks stay cached between launches.
+            cacheMode = WebSettings.LOAD_DEFAULT
             allowFileAccess = false
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = false
@@ -664,15 +661,9 @@ class MainActivity : Activity() {
             super.onBackPressed()
             return
         }
-        // The page owns the press while its drawer is open. The async callback cannot reach
-        // super.onBackPressed(), and with enableOnBackInvokedCallback=false finish() is what
-        // the default handler ends up doing anyway.
-        view.evaluateJavascript("(window.ombAndroidCloseOverlay ? window.ombAndroidCloseOverlay() : false)") { consumed ->
-            runOnUiThread {
-                if (consumed == "true") return@runOnUiThread
-                if (view.canGoBack()) view.goBack() else finish()
-            }
-        }
+        // The page answers a press itself by stepping back inside the app: while a panel or the bot list is
+        // open, the renderer keeps one history entry per layer. Back with nothing open leaves.
+        if (view.canGoBack()) view.goBack() else finish()
     }
 
     override fun onResume() {

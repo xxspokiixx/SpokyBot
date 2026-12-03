@@ -108,7 +108,16 @@ async function rebrandTree(dir) {
     }
     if (!REBRAND_EXTENSIONS.test(entry.name)) continue;
     const text = readFileSync(full, "utf8");
-    const renamed = text.replaceAll("OpenMausBot", BRAND_NAME).replaceAll("MausBot", BRAND_NAME);
+    // A dynamic import's specifier must keep the chunk's real filename: rebranding only the text would leave a
+    // renamed import pointing at a file that still carries the original name.
+    const assetRefs = [];
+    const masked = text.replace(/(["'`])([^"'`\n]*?(?:OpenMausBot|MausBot)[^"'`\n]*?\.(?:js|mjs|cjs|css|json))\1/g,
+      (_match, quote, specifier) => {
+        assetRefs.push(specifier);
+        return `${quote}\u0000${assetRefs.length - 1}\u0000${quote}`;
+      });
+    let renamed = masked.replaceAll("OpenMausBot", BRAND_NAME).replaceAll("MausBot", BRAND_NAME);
+    renamed = renamed.replace(/\u0000(\d+)\u0000/g, (_match, index) => assetRefs[Number(index)]);
     if (renamed !== text) {
       await writeWithRetry(full, renamed);
       touched += 1;
@@ -230,7 +239,10 @@ const linuxStamp = existsSync(join(omb, "linux"))
     })(join(omb, "linux"), "")
   : "";
 const linuxHash = linuxStamp ? createHash("sha256").update(linuxStamp).digest("hex").slice(0, 8) : "none";
-const version = `omb-test-${pkgVersion()}-server${serverHash}-ui${uiHash}-linux${linuxHash}`;
+// The staging script's rebrand rules decide what the phone actually serves, so a change to them is a UI change:
+// without this the phone keeps its old extracted bundle and its old, now-mismatched chunk names.
+const stagingHash = createHash("sha256").update(readFileSync(join(import.meta.dirname, "prepare-android-assets.mjs"))).digest("hex").slice(0, 8);
+const version = `omb-test-${pkgVersion()}-server${serverHash}-ui${uiHash}${stagingHash}-linux${linuxHash}`;
 writeWithNewline(join(omb, "VERSION"), version);
 
 let runtimeStaged = false;

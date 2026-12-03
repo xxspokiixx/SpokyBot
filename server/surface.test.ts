@@ -191,18 +191,18 @@ describe("surfacePrompt", () => {
     expect(surfacePrompt({ computer: "local", browser: false })).toMatch(/tell them it is on this computer/);
   });
 
-  it("on the person's own computer, sends web work to a connected app first, then the bot's own browser, and their screen last", () => {
+  it("on the person's own computer, sends web work to the bot's own browser first, then this computer, and a connected app last", () => {
     const beside = surfacePrompt({ computer: "local", browser: true });
     expect(beside).toMatch(/Web tasks → the built-in browser/);
     expect(beside).toContain("This computer is the person's own: their screen, their apps and the browsers they are signed in to.");
-    expect(beside).toContain("use, in this order: a connected app that does it, your built-in browser, a cloud computer if select_computer offers one.");
-    expect(beside).toContain("Use their own browser or screen only when the task needs their own signed-in session and nothing else works.");
+    expect(beside).toContain("use, in this order: your built-in browser, then this computer's own browser, then a connected app only when neither can do it, and a cloud computer if select_computer offers one.");
+    expect(beside).toContain("Their own browser or screen is for what needs their signed-in session or their machine, and comes before any connected app.");
     expect(beside).toContain("OpenMausBot asks them once whether you may, at every approval level");
     expect(beside).toContain("never mention DevTools, CDP, debugging ports, profiles, grants, binding, attaching, endpoints or drivers");
     const alone = surfacePrompt({ computer: "local", browser: false });
     expect(alone).not.toMatch(/web pages included/);
-    expect(alone).toContain("use, in this order: a connected app that does it, web search and fetching pages, a cloud computer if select_computer offers one.");
-    expect(alone).toContain("Use their own browser or screen only when the task needs their own signed-in session");
+    expect(alone).toContain("use, in this order: this computer's own browser, web search and fetching pages, then a connected app only when neither can do it, and a cloud computer if select_computer offers one.");
+    expect(alone).toContain("Their own browser or screen is for what needs their signed-in session");
     // Other computers are the bot's own: their wording is unchanged.
     expect(surfacePrompt({ computer: "vm", browser: false })).not.toContain("the person's own");
     expect(surfacePrompt({ computer: "cloud", browser: true })).not.toContain("the person's own");
@@ -377,8 +377,8 @@ describe("placeUnavailable", () => {
   });
 });
 
-describe("a connected app before any screen", () => {
-  const RULE = "When a connected app can do the task, use it before any browser or screen. If that app is refused or fails, say so in one plain line with what fixes it (connecting it, or who can), and ask before doing the task on a screen instead.";
+describe("the bot's own browser before any screen or connected app", () => {
+  const RULE = " For web work use your own built-in browser first: searching, reading, comparing, filling a form and booking all happen there. If a browser call says the browser is closed, busy or stuck, call restart_browser and carry on in it; a browser that failed is never a reason to reach for a connected app. Next comes this computer's own browser, when the page needs the person's signed-in session. A connected app is the last resort: use it only when no browser can do the job, or the person asked for that app; when it is refused or fails, say so in one plain line with what fixes it (connecting it, or who can).";
   it("is said wherever a browser or a screen is mounted, a Cloud home's too", () => {
     for (const mounted of [{ computer: "local" as const, browser: true }, { computer: "local" as const, browser: false }, { computer: "cloud" as const, browser: true }, { computer: null, browser: true }]) {
       expect(surfacePrompt(mounted), JSON.stringify(mounted)).toContain(RULE);

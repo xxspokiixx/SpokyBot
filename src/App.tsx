@@ -3,24 +3,23 @@ import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
-import { MausBotWelcome } from "@/components/MausBotWelcome";
 import { CloudTimeZoneSync } from "@/components/CloudTimeZone";
 import { cloudSignInDue, spotlightsQuiet, type WelcomeViewer } from "@/lib/onboarding";
-import { FirstConversationTour } from "@/components/onboarding/FirstConversationTour";
-import { GuidedTour } from "@/components/onboarding/GuidedTour";
 import { LiveCallHost } from "@/components/LiveCallHost";
 import { ThreadRefsProvider } from "@/components/ThreadRefs";
 import { initAnalytics } from "@/lib/analytics";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
-import { GroupView } from "@/components/GroupView";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
-  ActivityPanel, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
-  PluginsPanel, preloadScreens, RemoteAgentSettingsPanel, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamMapPage, TriggersPage,
+  ActivityPanel, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InspectorPanel, InboxPanel,
+  KeyboardShortcutsModal, LocalVmWorkspace, PluginsPanel, preloadScreens, RemoteAgentSettingsPanel,
+  RemoteDesktopPanel, RoomPanel, SettingsModal, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
+import { CloudEngineSignIn, CloudIntent, CloudWelcome, GroupView, NoEngines, WebPanelPage } from "@/components/lazy-views";
+import { LazyAppNotices, LazyFirstConversationTour, LazyGuidedTour, LazyMausBotWelcome } from "@/components/lazy-overlays";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useRoomPanelShown } from "@/lib/room-panel";
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupSettings";
@@ -28,7 +27,6 @@ import { NotificationRail, NotificationsPanel } from "@/components/Notifications
 import { onDeepLinkEvent } from "@/lib/deep-link-events";
 import { useNotificationFeed } from "@/lib/notification-preferences";
 import { UpdateBanner } from "@/components/UpdateBanner";
-import { AppNotices } from "@/components/AppNotices";
 import { CloudAsleepStrip } from "@/components/CloudAsleepStrip";
 import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
 import { CloudSendStrip } from "@/components/CloudSendStrip";
@@ -36,19 +34,14 @@ import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { inboxVersion, useInboxLoader, useInboxPanel } from "@/state/inbox";
-import { InboxPanel } from "@/components/inbox/InboxPanel";
 import { PlacesRail } from "@/components/PlacesRail";
 import { CloudHowTo } from "@/components/CloudHowTo";
 import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, WindowDragStrip, windowFramed } from "@/components/DesktopCapabilities";
 import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
 import { WindowFrameBar } from "@/components/WindowFrameBar";
 import { cn } from "@/lib/cn";
-import { NoEngines } from "@/components/NoEngines";
-import { CloudEngineSignIn } from "@/components/CloudEngineSignIn";
-import { CloudIntent } from "@/components/CloudIntent";
 import { cloudIntentDue, cloudIntentShown, useCloudIntent } from "@/lib/cloud-intent";
 import { CloudSetup } from "@/components/CloudSetup";
-import { CloudWelcome } from "@/components/cloud-welcome/CloudWelcome";
 import { WelcomeKeeper } from "@/components/cloud-welcome/WelcomeKeeper";
 import { EmptyChatShell } from "@/components/onboarding/EmptyChatShell";
 import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud-welcome";
@@ -63,13 +56,13 @@ import { useExternalChatLinks } from "@/hooks/use-external-chat-links";
 import { useUsageSnapshot } from "@/hooks/use-usage-snapshot";
 import { useReadShownChatOnFocus } from "@/hooks/use-read-shown-chat";
 import { usePresence } from "@/hooks/use-presence";
+import { useAndroidBack } from "@/hooks/use-android-back";
 import { ChatNotice } from "@/components/ChatErrorBanner";
 import { loadingLine } from "@/lib/app-loading";
 import { useAiSwitchKeeper } from "@/lib/ai-switch";
 import { useChiefStepOpen } from "@/lib/default-bot";
 import { SESSION_ENDED_REASON, useSessionEnded } from "@/lib/session-ended";
 import { PairPage } from "./pair/PairPage";
-import { WebPanelPage } from "@/components/WebPanelPage";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
@@ -130,17 +123,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useExternalChatLinks(state, dispatch);
   usePresence(state, dispatch);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  useEffect(() => {
-    const close = () => {
-      if (!drawerOpen) return false;
-      setDrawerOpen(false);
-      return true;
-    };
-    window.ombAndroidCloseOverlay = close;
-    return () => {
-      if (window.ombAndroidCloseOverlay === close) Reflect.deleteProperty(window, "ombAndroidCloseOverlay");
-    };
-  }, [drawerOpen]);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language));
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.
@@ -281,6 +263,23 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     state.appSettingsOpen ||
     state.pluginsOpen;
 
+  // Topmost first: each entry closes the layer the person is looking at, so Android's back button never leaves the app
+  // while something is still open above the chat.
+  const backLayers: Array<() => void> = [];
+  if (paletteOpen) backLayers.push(() => setPaletteOpen(false));
+  if (state.cloudAdd) backLayers.push(() => dispatch({ type: "closeCloudAdd" }));
+  if (state.pluginsOpen) backLayers.push(() => dispatch({ type: "togglePlugins", open: false }));
+  if (state.appSettingsOpen) backLayers.push(() => dispatch({ type: "toggleAppSettings", open: false }));
+  if (state.settingsOpen) backLayers.push(() => dispatch({ type: "toggleSettings", open: false }));
+  if (localVmWorkspaceBotId) backLayers.push(() => setLocalVmWorkspaceBotId(null));
+  if (state.computerOpen) backLayers.push(() => dispatch({ type: "toggleComputer", open: false }));
+  if (state.inspectorOpen) backLayers.push(() => dispatch({ type: "toggleInspector", open: false }));
+  if (state.activityOpen) backLayers.push(() => dispatch({ type: "toggleActivity", open: false }));
+  if (notificationFeed && state.notificationsOpen) backLayers.push(() => dispatch({ type: "toggleNotifications", open: false }));
+  if (drawerOpen) backLayers.push(() => setDrawerOpen(false));
+  if (state.activeView !== "chat") backLayers.push(() => dispatch({ type: "showChat" }));
+  useAndroidBack(capabilities.host.platform === "android", backLayers.length, () => backLayers[0]?.());
+
   useEffect(() => {
     const handle = (section?: string) => dispatch((section === "cloud-add" || section === "cloud-add-howto") && window.ogb?.cloudAccount && !remoteClient
       ? { type: "openCloudAdd", source: section === "cloud-add" ? "app_menu" : "app_howto" }
@@ -326,7 +325,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
     <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
     <HomeLine />
-    <AppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
+    <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
   </>;
   return (
     <div className={cn("flex h-full flex-col", framed && "bg-frame")}>
@@ -477,11 +476,11 @@ function Application() {
           <Shell viewer={viewer} />
         </ThreadRefsProvider>
         <WelcomeGate viewer={viewer} />
-        <MausBotWelcome viewer={viewer} />
+        <LazyMausBotWelcome viewer={viewer} />
         <CloudTimeZoneSync viewer={viewer} />
-        <GuidedTour />
+        <LazyGuidedTour />
         <LiveCallHost />
-        <FirstConversationTour quiet={spotlightsQuiet(viewer)} />
+        <LazyFirstConversationTour quiet={spotlightsQuiet(viewer)} />
       </StoreProvider>
     </DesktopCapabilitiesProvider>
   );
