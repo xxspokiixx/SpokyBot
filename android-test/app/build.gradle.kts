@@ -13,8 +13,8 @@ android {
         // own data directory, which the proot'ed Linux environment (binaries inside
         // files/linux) needs — the Termux precedent. Test-only, never store-distributed.
         targetSdk = 28
-        versionCode = 7681000
-        versionName = "0.7681.0"
+        versionCode = 7683000
+        versionName = "0.7683.0"
     }
 
     buildTypes {
