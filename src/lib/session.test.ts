@@ -3,8 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BROWSER_SIGN_IN_FAILED, cloudOwnerOf, isConnected, isOwnerOrAdmin, previewBrowserSignIn, profileForSession, readSessionState, reasonWorthShowing, SERVICE_TRUST_REASON, signInWithBrowserGrant,
   takeBrowserSignInFromLocation, takeInvitedEmailFromLocation, takePairingCodeFromLocation,
+  newAttemptId,
   type SessionState,
 } from "./session";
+
+describe("pairing attempt ids", () => {
+  it("are random UUIDs, never a Math.random fallback", () => {
+    const id = newAttemptId();
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(newAttemptId()).not.toBe(id);
+  });
+});
 
 describe("what the pair page says about why it was shown", () => {
   it("stays quiet for the ordinary no-session case and repeats anything else", () => {

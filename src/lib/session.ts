@@ -1,3 +1,5 @@
+import { randomUuid } from "./random-uuid";
+
 export interface EnvironmentDescriptor {
   environmentId: string;
   label: string;
@@ -112,7 +114,7 @@ export function defaultDeviceLabel(userAgent: string = navigator.userAgent): str
 
 /** A retry with the same id returns the same session, and nobody who merely shares this address can guess it. */
 export function newAttemptId(): string {
-  return typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  return randomUuid();
 }
 
 export async function pairWithCode(

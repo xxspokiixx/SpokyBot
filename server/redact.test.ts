@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { holdsCredential } from "../shared/redact.ts";
-import { redactSecrets } from "./redact.ts";
+import { redactSecrets, isSecretName } from "./redact.ts";
 
 const flat = (value: unknown) => JSON.stringify(value);
 
@@ -297,5 +297,15 @@ describe("holdsCredential", () => {
       "token = os.environ['GITHUB_TOKEN']", "API_KEY=your-key-here", "Authorization: Bearer YOUR_TOKEN_HERE", "Keep credentials out of the repo.",
       "-----BEGIN PUBLIC KEY-----", "GITLAB_TOKEN=glpat-your-token-here",
     ]) expect(holdsCredential(text), text).toBe(false);
+  });
+});
+
+describe("backported secret shapes", () => {
+  it("treats exact credential-looking names as secrets", () => {
+    for (const name of ["pwd", "passphrase", "credential", "credentials", "cookie"]) expect(isSecretName(name)).toBe(true);
+  });
+
+  it("masks Google OAuth access tokens in free text", () => {
+    expect(redactSecretsInText("Authorization: Bearer ya29.a0AfH6SMC1234567890abcdefgh")).not.toContain("ya29.a0AfH6SMC1234567890abcdefgh");
   });
 });

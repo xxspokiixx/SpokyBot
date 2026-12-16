@@ -1900,7 +1900,7 @@ function internalCapabilityIsActive(capability: InternalCapability): boolean {
 }
 const MAX_COMMS_DEPTH = 1;
 const MAX_WORKSPACE_BOTS = 100;
-const phoneProxyPath = SPAWNED_PROXIES.phone;
+const phoneProxyPath = process.env.OMB_PHONE_PROXY_PATH?.trim() || SPAWNED_PROXIES.phone;
 /** A person's hold on the phone the bots use (features.usbPhoneTakeover): on, every bot's call waits for the hand-back. */
 const phoneHold = createPhoneHold();
 
@@ -15696,7 +15696,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     const candidateCode = (e as { code?: unknown })?.code;
     const code = typeof candidateCode === "string" && ["guarded_busy", "guarded_branch", "guarded_permissions", "guarded_request_changed", "guarded_request_untracked", "outside_workspace"].includes(candidateCode)
       ? candidateCode : undefined;
-    return json(res, status, { error: e instanceof Error ? e.message : String(e), ...(code ? { code } : {}) });
+    return json(res, status, { error: redactSecretsInText(e instanceof Error ? e.message : String(e)), ...(code ? { code } : {}) });
   } finally {
     releaseWorkspaceRequest?.();
   }
