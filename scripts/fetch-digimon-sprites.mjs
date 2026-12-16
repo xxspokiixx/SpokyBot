@@ -3,7 +3,7 @@
 // The API has no sprite set — its pictures are 320px JPEGs on white — so each one is trimmed to
 // its subject, made transparent and centred in the same square the Pokémon sprites use. They read
 // as portraits beside those rather than as game sprites, which is what the source actually offers.
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const out = new URL("../public/digimon/", import.meta.url);
