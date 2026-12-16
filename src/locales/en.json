@@ -1569,6 +1569,7 @@
   "settings.chatWidth.standard": "Standard",
   "settings.chatWidth.wide": "Wide",
   "settings.chatWidth.full": "Full width",
+  "settings.chatWidth.edge": "Edge to edge",
   "settings.font.title": "Interface font",
   "settings.font.subtitle": "Overrides the skin's font on this machine. Poppins is used when it is installed.",
   "settings.font.aria": "Interface font",

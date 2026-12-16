@@ -94,15 +94,15 @@ describe("the menu's first row", () => {
     expect(menu[0]).toEqual({ checked: true, text: "Auto Picks the right place for each task" });
     expect(html).not.toContain("Follow this bot");
     expect(html).toContain('aria-label="Where this conversation works: Auto"');
-    expect(menu).toHaveLength(5);
+    expect(menu).toHaveLength(4);
     expect(menu.filter((row) => row.text.startsWith("Auto"))).toHaveLength(1);
   });
 
   it("stays Auto, unchecked, when the conversation is pinned elsewhere", () => {
-    const { html, rows: menu } = rows({ bot: { ...bot, computer: undefined }, task: { surface: "vm" } });
+    const { html, rows: menu } = rows({ bot: { ...bot, computer: undefined }, task: { surface: "local" } });
     expect(menu[0]).toEqual({ checked: false, text: "Auto Picks the right place for each task" });
-    expect(menu.find((row) => row.checked)?.text).toBe("Private desktop Isolated local desktop");
-    expect(html).toContain('aria-label="Where this conversation works: Private desktop"');
+    expect(menu.find((row) => row.checked)?.text).toBe("This computer Your screen and apps");
+    expect(html).toContain('aria-label="Where this conversation works: This computer"');
   });
 
   it("keeps following the bot's setting when the bot works on a specific place", () => {

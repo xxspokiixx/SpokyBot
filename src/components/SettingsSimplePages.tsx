@@ -24,6 +24,8 @@ import { SettingRow, SettingsDisclosureRow, SettingsGroup, SettingsRows } from "
 import { UsageSection } from "./UsageSection";
 import { PlanUsageSummary } from "./PlanUsage";
 import { SkinPicker } from "./SkinPicker";
+import { ChatCustomizationCard } from "./ChatCustomizationCard";
+import { ChatWidthRow, FontRow } from "./AppearanceSelectRows";
 import { PlaceLookRows } from "./PlaceLookCard";
 import { ChromeRailRow } from "./ChromeRailToggle";
 import { WindowFrameRow } from "./WindowFrameRow";
@@ -107,6 +109,11 @@ export function SimpleLooksPage({ onBack }: { onBack: () => void }) {
     <>
       <div><button type="button" className="ui-button" onClick={onBack}>{t("settings.simple.looks.back")}</button></div>
       <div data-settings-block="looks"><SkinPicker /></div>
+      <div className="mt-4 flex flex-col gap-3">
+        <FontRow />
+        <ChatWidthRow />
+        <ChatCustomizationCard />
+      </div>
     </>
   );
 }

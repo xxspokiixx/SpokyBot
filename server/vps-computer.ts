@@ -408,6 +408,8 @@ export function vpsSshTunnelArgs(alias: string, localPort: number, privateIp: st
     throw new Error("invalid VPS viewer port");
   }
   if (!privateDockerIpv4(privateIp)) throw new Error("invalid VPS private container address");
+  const port = isValidSshUserHost(alias) ? vpsSshPort(alias) : null;
+  const target = port === null ? alias : alias.slice(0, alias.lastIndexOf(":"));
   return [
     ...(configPath ? ["-F", configPath] : []),
     "-N",
@@ -423,7 +425,8 @@ export function vpsSshTunnelArgs(alias: string, localPort: number, privateIp: st
     "ServerAliveCountMax=3",
     "-L",
     `127.0.0.1:${localPort}:${privateIp}:${INTERNAL_VIEWER_PORT}`,
-    alias,
+    ...(port === null ? [] : ["-p", String(port)]),
+    target,
   ];
 }
 

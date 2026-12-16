@@ -43,6 +43,7 @@ import { SkillsSection } from "./SkillsSection";
 import { LicenseExpiryBanner } from "./LicenseExpiryBanner";
 import { WorkspacesSection, workspacesAvailable } from "./WorkspacesSection";
 import { SkinPicker } from "./SkinPicker";
+import { ChatCustomizationCard } from "./ChatCustomizationCard";
 import { ThemeRow } from "./ThemeRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "./AppearanceSelectRows";
 import { RoomTurnTimeoutSettings } from "./RoomTurnTimeoutSettings";
@@ -382,6 +383,7 @@ export function SettingsModal() {
             <FontRow />
             <ChatWidthRow />
             <ColorUserBubblesRow />
+            <ChatCustomizationCard />
             <SendKeyRow />
             <FollowUpRow />
             <SidebarToolsLayoutRow />

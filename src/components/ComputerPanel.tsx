@@ -5,13 +5,15 @@ import { Switch } from "./SettingsPrimitives";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
-import { CalendarClock, ChevronRight, Columns2, Box, Check, Cloud, Sparkles, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, Settings, X, Zap } from "lucide-react";
+import { CalendarClock, ChevronRight, Columns2, Box, Check, Cloud, Sparkles, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, Settings, X } from "lucide-react";
 import { api, ApiError, currentTaskBot, useStore, type Bot, type ConfigStatus } from "@/state/store";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { ComputerFilesPane } from "./ComputerFilesPane";
 import { effectivePlace, isComputerPlace, localVmOffered, placeLabelKey, placeOffered } from "@/lib/place";
 import type { CloudBackend } from "../../shared/wire";
-import { KeyRow } from "./keys/KeyRow"; import { openKeySettings } from "./keys/key-focus";
+import { KeyRow } from "./keys/KeyRow";
+import { VpsConnection } from "./keys/KeyPanels";
+import { openKeySettings } from "./keys/key-focus";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { usePageVisible } from "@/lib/page-visible";
@@ -1181,26 +1183,23 @@ export function ComputerPanel({
     : undefined;
   const cloudView = viewOf("cloud", cloudRefused);
   const autoView = viewOf("auto");
-  const browserView = viewOf("browser");
   const placeOptions = ([
     [null, "vm.dest.auto", "computer.dest.autoDesc", Sparkles],
     ["cloud", "place.cloud", "computer.dest.cloudDesc", Cloud],
     ["vm", "vm.dest.vm", "computer.dest.vmDesc", Box],
     ["local", "vm.dest.local", "computer.dest.localDesc", Monitor],
     ["browser", "vm.dest.browser", "computer.dest.browserDesc", Globe],
-    ["ondemand", "vm.dest.ondemand", "computer.dest.ondemandDesc", Zap],
     ["off", "vm.dest.off", "computer.dest.offDesc", Power],
-  ] as const).filter(([mode]) => mode === null || mode === "off" || mode === "ondemand" || (placeOffered(mode, state.config)
+  ] as const).filter(([mode]) => mode === null || mode === "off" || (placeOffered(mode, state.config)
     && !(mode === "local" && capabilities.localComputer.reasonCode === "remote-server")
     && !(mode === "vm" && !localVmOffered(capabilities.host.platform)))).map(([mode, labelKey, descriptionKey, Icon]) => {
-    const selected = mode === null ? !profileBot.computer : profileBot.computer === mode;
+    const selected = mode === null ? (!profileBot.computer || profileBot.computer === "ondemand") : profileBot.computer === mode;
     const managedKind = mode === "local" ? "thisComputer" : mode === "vm" ? "localVm" : mode === "cloud" ? (profileBot.cloudBackend === "vps" ? "vps" : "box") : null;
     const managedBy = managedPolicy && managedKind && !managedPolicy.computers[managedKind] ? t("policy.managedBy", { organization: managedPolicy.organizationName }) : undefined;
-    // On demand starts in the browser, so it reports the browser's state until a turn reaches a computer.
-    const view = mode === null ? autoView : mode === "cloud" ? cloudView : mode === "ondemand" ? browserView : viewOf(mode);
+    const view = mode === null ? autoView : mode === "cloud" ? cloudView : viewOf(mode);
     const disabled = Boolean(managedBy) || placeBlocked(view);
     const issue = !managedBy && placeHasIssue(view);
-    const unavailableTitle = managedBy ?? (issue ? view.line : mode === "browser" || mode === "ondemand" ? t("computer.browserOnlyTitle") : undefined);
+    const unavailableTitle = managedBy ?? (issue ? view.line : mode === "browser" ? t("computer.browserOnlyTitle") : undefined);
     return { mode, labelKey, descriptionKey, Icon, simpleLabel: worksOnSimpleLabel(mode ?? undefined, capabilities.host.platform), selected, managedBy, disabled, unavailableTitle, view, issue };  });
   const worksOnView = placeOptions.find(({ selected }) => selected)?.view ?? autoView;
   const runPlaceAction = (id: PlaceActionId) => {
@@ -1219,14 +1218,17 @@ export function ComputerPanel({
       </button>
     ) : null;
   const selectPlace = (mode: (typeof placeOptions)[number]["mode"]) => {
-    if ((mode === null && profileBot.computer === undefined) || mode === profileBot.computer) return;
+    if ((mode === null && (!profileBot.computer || profileBot.computer === "ondemand")) || mode === profileBot.computer) return;
+    const syncedSurface = mode === "cloud" || mode === "local" || mode === "browser" ? mode : null;
     if (mode === "local" && approvalModeFor(profileBot) === "auto") {
       setLocalAutoWarningTarget(bot.id);
+    } else {
+      if (liveTask) {
+        dispatch({ type: "updateTask", botId: profileBot.id, threadId: profileBot.threadId, patch: { surface: syncedSurface } });
+      }
+      if (mode === "browser") updateComputerSelection({ computer: mode, browser: true });
+      else updateComputerSelection({ computer: mode });
     }
-    else if (mode === "browser") updateComputerSelection({ computer: mode, browser: true });
-    // On demand runs in the built-in browser until a task needs a computer, so the browser must be on too.
-    else if (mode === "ondemand") updateComputerSelection({ computer: mode, browser: true });
-    else updateComputerSelection({ computer: mode });
   };
   const heldPin = liveTask?.surface && !liveTask.surfaceAuto && profileBot.computer !== "off"
     && liveTask.surface !== profileBot.computer ? liveTask.surface : undefined;
@@ -1620,17 +1622,9 @@ export function ComputerPanel({
             />
           </div>
         )}
-        {advanced && phase === "vps-unconfigured" && (
+        {(phase === "vps-unconfigured" || (cloudBackend === "vps" && phase === "error")) && (
           <div className="mt-3 rounded-xl bg-card p-4">
-            <div className="mb-3 text-[13px] text-ink-secondary">
-              {t("computer.vpsAliasHint")}
-            </div>
-            <button
-              onClick={openConnectionSettings}
-              className="rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover"
-            >
-              {t("computer.openVpsSettings")}
-            </button>
+            <VpsConnection onConnected={() => setRetry((n) => n + 1)} />
           </div>
         )}
 
@@ -1864,6 +1858,13 @@ export function ComputerPanel({
               {worksOnView.line}
               {placeActionButton(worksOnView, "mt-1 block font-medium text-accent hover:underline")}
             </div>
+            {profileBot.computer === "cloud" && (
+              <CloudBackendPicker
+                compact
+                value={cloudBackend}
+                onChange={(backend) => updateComputerSelection({ cloudBackend: backend })}
+              />
+            )}
             {heldPin && (
               <div className="mt-2 flex items-center gap-2">
                 <p className="min-w-0 flex-1 text-[12px] leading-5 text-ink-secondary" data-testid="place-pinned-note">

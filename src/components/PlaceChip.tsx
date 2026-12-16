@@ -73,7 +73,7 @@ export function usePlaceMenuItem({ bot, task, disabled = false, onPin }: {
         trailing: !pinned ? check : undefined,
         onSelect: () => choose(null),
       },
-      ...PLACES.filter((place) => placeOffered(place, state.config)).map((place): SidebarMenuItem => {
+      ...PLACES.filter((place) => place !== "vm" && placeOffered(place, state.config)).map((place): SidebarMenuItem => {
         const { view, reachable, policy } = places[place];
         return {
           key: `place:${place}`,
@@ -166,7 +166,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
               </span>
               {!pinned && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />}
             </button>
-            {PLACES.filter((place) => placeOffered(place, state.config)).map((place) => {
+            {PLACES.filter((place) => place !== "vm" && placeOffered(place, state.config)).map((place) => {
               const selected = task?.surface === place;
               const { view, reachable, policy } = places[place];
               const detail = !policy ? t("place.unavailable") : placeHasIssue(view) ? view.short : t(DESCRIPTION[place]);

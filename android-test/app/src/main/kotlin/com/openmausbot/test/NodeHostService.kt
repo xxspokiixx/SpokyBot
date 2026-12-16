@@ -773,6 +773,16 @@ class NodeHostService : Service() {
         scope.launch { tailProcess(process, logFile) }
     }
 
+    /** One token per install, read by the app-control service and passed only to the phone MCP. */
+    private fun appsToken(): String {
+        val file = File(filesDir, APPS_TOKEN_FILE)
+        val existing = runCatching { file.readText().trim() }.getOrNull()
+        if (!existing.isNullOrBlank()) return existing
+        val fresh = java.util.UUID.randomUUID().toString()
+        runCatching { file.writeText(fresh) }
+        return fresh
+    }
+
     private fun processEnv(home: File, install: File): Map<String, String> = buildMap {
         put("HOME", home.absolutePath)
         put("USERPROFILE", home.absolutePath)
@@ -815,6 +825,10 @@ class NodeHostService : Service() {
         put("OMB_BROWSER_SANDBOX", "0")
         // Android standalone: trust local WebView without pairing
         put("OMB_ANDROID_STANDALONE", "1")
+        put("OMB_ANDROID_APPS_TOKEN", appsToken())
+        // The on-device phone MCP replaces the adb proxy: it reaches the same
+        // accessibility service over loopback instead of a USB cable.
+        put("OMB_PHONE_PROXY_PATH", File(File(filesDir, LINUX_DIR), "android-device-phone.mjs").absolutePath)
         val skills = File(install, SKILLS_DIR)
         if (skills.isDirectory) put("OMB_SKILLS_DIR", skills.absolutePath)
     }
@@ -1199,6 +1213,7 @@ class NodeHostService : Service() {
         private const val MAX_PAIRING_ATTEMPTS = 3
         private const val SKILLS_DIR = "skills"
         private const val LINUX_DIR = "linux"
+        internal const val APPS_TOKEN_FILE = "device-apps-token"
 
         /** Engine CLIs staged beside proot in files/linux, where OMB_EXTRA_PATH points. Each needs
          *  its exec bit restored after extraction, or the server reports it as not executable. */

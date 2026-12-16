@@ -5,7 +5,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
-const source = readFileSync(join(import.meta.dirname, "..", "..", "android-test", "linux", "android-device-phone.mjs"), "utf8");
+const source = readFileSync(join(import.meta.dirname, "..", "..", "android-test", "linux", "android-device-phone.mjs"), "utf8").replace(/\r\n/g, "\n");
 
 /** The file's own parseSteps, run with nothing else of the server around it. */
 function loadParseSteps(): (raw: unknown) => Array<{ action: string }> {
@@ -41,5 +41,18 @@ describe("the two proxies announce the same tools", () => {
     expect(source).toContain("sleep: \"KEYCODE_SLEEP\"");
     // The hint points a model at batch from every step tool, except read_screen itself.
     expect(source).toContain("const takesBatchHint = (name) => name !== \"read_screen\" && STEP_TOOLS.includes(name);");
+  });
+});
+
+describe("the on-device proxy's service contract", () => {
+  it("sends the install's app-control token with every service command", () => {
+    expect(source).toContain('process.env.OMB_ANDROID_APPS_TOKEN');
+    expect(source).toContain('token: SERVICE_TOKEN');
+  });
+
+  it("returns a real image for screenshot instead of refusing it", () => {
+    expect(source).not.toContain("Screenshots are not available for the on-device service");
+    expect(source).toContain('type: "image"');
+    expect(source).toContain('mimeType: "image/jpeg"');
   });
 });

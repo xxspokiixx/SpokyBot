@@ -1248,6 +1248,7 @@
   "settings.chatWidth.standard": "Estándar",
   "settings.chatWidth.wide": "Amplio",
   "settings.chatWidth.full": "Ancho completo",
+  "settings.chatWidth.edge": "De lado a lado",
   "settings.font.title": "Fuente de la interfaz",
   "settings.font.subtitle": "Reemplaza la fuente del tema en este equipo. Se usa Poppins si está instalada.",
   "settings.font.aria": "Fuente de la interfaz",

@@ -9,6 +9,7 @@ import { connect } from "node:net";
 const PORT = Number(process.env.OMB_ANDROID_APPS_PORT ?? 8798);
 const CLAIM_URL = process.env.OMB_HARNESS_URL?.trim() ?? "";
 const CLAIM_TOKEN = process.env.OMB_PHONE_TOKEN?.trim() ?? "";
+const SERVICE_TOKEN = process.env.OMB_ANDROID_APPS_TOKEN?.trim() ?? "";
 const CLAIM_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 20_000;
 
@@ -41,7 +42,7 @@ const takesBatchHint = (name) => name !== "read_screen" && STEP_TOOLS.includes(n
 const SINGLE_TOOLS = [
   { name: "status", description: "Check the on-device app control service before any phone task. If it is not granted, tell the person to enable 'SpokyBot app control' in Accessibility settings, then try the web version of the task in the bot browser.", inputSchema: { type: "object", properties: {} } },
   { name: "read_screen", description: "Read visible text, accessibility labels, resource ids, and pixel bounds from the connected Android screen. Use it before choosing what to act on. To act and see the result in one call, put the action and read_screen in one batch.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
-  { name: "screenshot", description: "Capture the connected Android screen when accessibility text is insufficient. Returns a PNG image.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
+  { name: "screenshot", description: "Capture this phone's screen when accessibility text is insufficient. Returns a JPEG image.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
   { name: "list_apps", description: "List installed launchable Android package names, optionally filtered by a human app name. Prefer open_app first.", inputSchema: { type: "object", properties: { query: { type: "string" }, serial: { type: "string" } } } },
   { name: "open_app", description: "Open an installed Android app directly by its human name, such as Uber or Skyscanner. Do not scan the app drawer first. If this is unavailable or fails, fall back to the bot browser's web version of the service, and only if there is no web version use the phone control tools (tap/type/press) after telling the person the phone will be controlled for a moment.", inputSchema: { type: "object", properties: { name: { type: "string" }, serial: { type: "string" } }, required: ["name"] } },
   { name: "tap_text", description: "Tap visible Android text or an accessibility label.", inputSchema: { type: "object", properties: { text: { type: "string" }, exact: { type: "boolean" }, index: { type: "integer", minimum: 0 }, serial: { type: "string" } }, required: ["text"] } },
@@ -87,8 +88,12 @@ const GRANT_STEPS = "On this device: Settings → Accessibility → Installed ap
 
 function askService(payload) {
   return new Promise((resolve) => {
+    if (!SERVICE_TOKEN) {
+      resolve({ ok: false, error: "This install has no app-control token; restart SpokyBot." });
+      return;
+    }
     const client = connect(PORT, "127.0.0.1", () => {
-      client.write(JSON.stringify(payload) + "\n");
+      client.write(JSON.stringify({ ...payload, token: SERVICE_TOKEN }) + "\n");
     });
     let buffer = "";
     const finish = (answer) => {
@@ -179,7 +184,18 @@ async function callTool(name, args) {
     );
   }
   if (name === "screenshot") {
-    return textResult("Screenshots are not available for the on-device service; read_screen returns the full accessibility tree instead.", true);
+    const shot = await askService({ action: "screenshot" });
+    if (!shot.ok) return textResult(String(shot.error ?? "the call failed"), true);
+    return {
+      content: [
+        { type: "text", text: "Captured this phone's screen." },
+        {
+          type: "image",
+          data: String(shot.image ?? "").replace(/^data:image\/[a-z]+;base64,/, ""),
+          mimeType: "image/jpeg",
+        },
+      ],
+    };
   }
   if (name === "batch") {
     const steps = parseSteps(args.steps);

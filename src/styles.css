@@ -229,6 +229,59 @@
   --chat-prose-max: 100%;
   --chat-column-max: 100%;
 }
+:root[data-chat-width="edge"] {
+  --chat-bubble-max: 100%;
+  --chat-bubble-pct: 100%;
+  --chat-card-pct: 100%;
+  --chat-prose-max: 100%;
+  --chat-column-max: 100%;
+}
+:root[data-chat-width="edge"] .glass-scroller {
+  padding-inline: 0.5rem;
+}
+:root[data-chat-width="edge"] [data-chat-bubble][data-role="bot"] {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Custom chat appearance overrides (Settings -> Appearance -> Chat customization) */
+:root[data-chat-custom="1"] .chat-pane-surface {
+  position: relative;
+  isolation: isolate;
+  background: var(--chat-custom-bg, var(--color-app));
+}
+:root[data-chat-custom="1"] .chat-pane-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--chat-custom-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--chat-custom-bg-blur, 0px));
+  transform: scale(1.03);
+}
+:root[data-chat-custom="1"] .chat-pane-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--chat-custom-bg-dim, transparent);
+}
+:root[data-chat-custom="1"] [data-chat-bubble][data-role="bot"] {
+  background-color: var(--chat-custom-bot-bg, revert-layer);
+  color: var(--chat-custom-bot-ink, revert-layer);
+}
+:root[data-chat-custom="1"] [data-chat-bubble][data-role="user"] {
+  background-color: var(--chat-custom-user-bg, revert-layer);
+  color: var(--chat-custom-user-ink, revert-layer);
+}
+:root[data-chat-custom="1"] :is(.chat-text, .chat-md) {
+  font-size: var(--chat-custom-font-size, revert-layer);
+}
 
 :root {
   --code-color-scheme: dark;

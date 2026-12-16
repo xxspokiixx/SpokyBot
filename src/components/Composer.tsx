@@ -797,7 +797,10 @@ export function Composer({
                 bot: modeBot,
                 task: composerTask,
                 disabled: Boolean(modeBot.busy),
-                onPin: (surface) => dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } }),
+                onPin: (surface) => {
+                  dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } });
+                  dispatch({ type: "updateBot", botId: modeBot.id, patch: { computer: surface ?? null, ...(surface === "browser" ? { browser: true } : {}) } });
+                },
               } : undefined}
             />
           </div>
@@ -838,7 +841,10 @@ export function Composer({
                   task={composerTask}
                   live={Boolean(modeBot.busy)}
                   disabled={Boolean(modeBot.busy)}
-                  onPin={(surface) => dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } })}
+                  onPin={(surface) => {
+                    dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } });
+                    dispatch({ type: "updateBot", botId: modeBot.id, patch: { computer: surface ?? null, ...(surface === "browser" ? { browser: true } : {}) } });
+                  }}
                 />
               )}
             </div>

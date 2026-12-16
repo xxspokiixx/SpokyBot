@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Check, Copy, Download, Maximize2, Search, WrapText, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Download, ExternalLink, Maximize2, Search, WrapText, X } from "lucide-react";
 import { isTableNumber, tableCsv, tableRowOrder, type TableSort } from "@/lib/table-data";
 import { androidSaveAvailable, tryAndroidSave } from "@/lib/save-file";
 import { t } from "@/lib/i18n";
@@ -24,8 +24,48 @@ export interface RichTableProps {
   card?: boolean;
 }
 
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function openTablePopoutWindow(title: string, columns: TableColumn[], rows: TableCell[][]): boolean {
+  if (typeof window === "undefined" || typeof window.open !== "function") return false;
+  const win = window.open("", "_blank", "width=1160,height=780,resizable=yes,scrollbars=yes");
+  if (!win) return false;
+  const headerCells = columns.map((c, i) => `<th>${escapeHtml(c.text || `Column ${i + 1}`)}</th>`).join("");
+  const bodyRows = rows.map((row) => `<tr>${columns.map((_, i) => `<td>${escapeHtml(row[i]?.text ?? "")}</td>`).join("")}</tr>`).join("");
+  win.document.open();
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; padding: 20px; background: #0f1115; color: #eceef2; }
+  @media (prefers-color-scheme: light) { body { background: #fafafa; color: #18181b; } th { background: #f4f4f5 !important; } td, th { border-color: #e4e4e7 !important; } }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  input { padding: 6px 10px; border-radius: 8px; border: 1px solid #3f3f46; background: transparent; color: inherit; min-width: 240px; }
+  .wrap { overflow: auto; max-height: calc(100vh - 96px); border: 1px solid #27272a; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #27272a; vertical-align: top; }
+  th { position: sticky; top: 0; background: #181b22; font-weight: 600; }
+  tr:hover td { background: rgba(128,128,128,0.08); }
+</style></head><body>
+<header><h1>${escapeHtml(title)} (${rows.length} rows)</h1><input id="q" type="search" placeholder="Filter rows..." /></header>
+<div class="wrap"><table><thead><tr>${headerCells}</tr></thead><tbody id="b">${bodyRows}</tbody></table></div>
+<script>
+  const q = document.getElementById('q'), b = document.getElementById('b');
+  q.addEventListener('input', () => {
+    const v = q.value.toLowerCase();
+    for (const tr of b.rows) tr.style.display = tr.textContent.toLowerCase().includes(v) ? '' : 'none';
+  });
+</script></body></html>`);
+  win.document.close();
+  return true;
+}
+
 /** The native modal supplies focus containment, Escape, an inert background and focus restoration. */
-export function TableDialog({ title, onClose, children, returnFocus }: { title: string; onClose: () => void; children: ReactNode; returnFocus: HTMLElement | null }) {
+export function TableDialog({ title, onClose, onPopoutWindow, children, returnFocus }: {
+  title: string; onClose: () => void; onPopoutWindow?: () => void; children: ReactNode; returnFocus: HTMLElement | null;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -36,10 +76,18 @@ export function TableDialog({ title, onClose, children, returnFocus }: { title: 
   return createPortal(
     <dialog ref={ref} aria-labelledby={id} onCancel={onClose} onClose={onClose}
       onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}
-      className="m-auto flex max-h-[94dvh] w-[min(96vw,1400px)] max-w-none flex-col overflow-hidden rounded-2xl border border-hairline bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/55">
+      className="m-auto flex max-h-[95dvh] w-[min(98vw,1600px)] max-w-none flex-col overflow-hidden rounded-2xl border border-hairline bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline/40 px-4 py-3">
         <h2 id={id} className="min-w-0 truncate text-sm font-medium">{title}</h2>
-        <button type="button" autoFocus onClick={onClose} className="table-action" aria-label={t("table.close")}><X size={16} /></button>
+        <div className="flex items-center gap-1.5">
+          {onPopoutWindow && (
+            <button type="button" onClick={onPopoutWindow} className="table-action gap-1.5 px-2 text-xs" title="Open in new window" aria-label="Open in new window">
+              <ExternalLink size={14} />
+              <span className="hidden sm:inline">Pop out</span>
+            </button>
+          )}
+          <button type="button" autoFocus onClick={onClose} className="table-action" aria-label={t("table.close")}><X size={16} /></button>
+        </div>
       </header>
       <div className="min-h-0 overflow-auto p-3 sm:p-5">{children}</div>
     </dialog>, document.body,
@@ -99,7 +147,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
   const sortBy = (column: number) => setSort(sort?.column !== column ? { column, descending: false } : !sort.descending ? { column, descending: true } : null);
   const card = () => (
     <div data-table-card className={TABLE_CARD} dir="ltr">
-      <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-0 ring-[0.5px] ring-ink/10 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
+      <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-85 ring-[0.5px] ring-ink/15 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 hover:opacity-100 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
         <button type="button" className="table-action !rounded-full" aria-label={t("table.copyPlain")} title={t("table.copyPlain")} onClick={() => void copy()}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}</button>
         <button type="button" className="table-action !rounded-full" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>
         <button type="button" className="table-action !rounded-full" aria-label={t("table.expand")} title={t("table.expand")} onClick={(event) => { trigger.current = event.currentTarget; setOpen(true); }}><Maximize2 size={14} /></button>
@@ -141,7 +189,11 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     </div>
     );
   };
-  return <><div hidden={open} className="chat-table">{surface(expanded)}</div>{open && <TableDialog title={name} returnFocus={trigger.current} onClose={() => setOpen(false)}>{surface(true)}</TableDialog>}</>;
+  const popoutToWindow = () => {
+    const orderedRows = order.map((index) => rows[index]!);
+    if (openTablePopoutWindow(name, columns, orderedRows)) setOpen(false);
+  };
+  return <><div hidden={open} className="chat-table">{surface(expanded)}</div>{open && <TableDialog title={name} returnFocus={trigger.current} onPopoutWindow={popoutToWindow} onClose={() => setOpen(false)}>{surface(true)}</TableDialog>}</>;
 }
 
 /** "panel" is Advanced's table, "quiet" Simple mode's expanded one (no header fill, a faint zebra), "card" the table

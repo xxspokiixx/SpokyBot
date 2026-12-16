@@ -5,17 +5,26 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Bitmap
+import android.os.Build
+import android.util.Base64
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
 import java.io.PrintWriter
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -81,7 +90,8 @@ class DeviceAppsService : AccessibilityService() {
             while (true) {
                 val line = input.readLine() ?: return
                 val answer = try {
-                    handle(JSONObject(line))
+                    val command = JSONObject(line)
+                    if (authorized(command)) handle(command) else error("app control token rejected")
                 } catch (e: Exception) {
                     error(e.message ?: "command failed")
                 }
@@ -93,10 +103,20 @@ class DeviceAppsService : AccessibilityService() {
     private fun error(message: String): JSONObject =
         JSONObject().put("ok", false).put("error", message)
 
+    /** The token lives in app-private storage; loopback is shared with other apps, so the port alone is not a boundary. */
+    private fun authorized(command: JSONObject): Boolean {
+        val expected = runCatching {
+            File(filesDir, NodeHostService.APPS_TOKEN_FILE).readText().trim().toByteArray()
+        }.getOrNull() ?: return false
+        val supplied = command.optString("token").toByteArray()
+        return MessageDigest.isEqual(expected, supplied)
+    }
+
     private fun handle(command: JSONObject): JSONObject {
         return when (command.optString("action")) {
             "status" -> JSONObject().put("ok", true).put("available", true).put("service", "connected")
             "screen" -> screen()
+            "screenshot" -> screenshot()
             "apps" -> apps(command.optString("query"))
             "open" -> open(command.getString("name"))
             "tap" -> tap(
@@ -153,6 +173,59 @@ class DeviceAppsService : AccessibilityService() {
     private fun screen(): JSONObject {
         val root = rootNode() ?: return error("No active window is available to read")
         return JSONObject().put("ok", true).put("nodes", JSONArray(collectNodes(root, 250)))
+    }
+
+    /** Accessibility's own capture: no MediaProjection consent, no extra permission, no persistent screen sharing. */
+    private fun screenshot(): JSONObject {
+        if (Build.VERSION.SDK_INT < 34) return error("Screenshots need Android 14 or later")
+        val latch = CountDownLatch(1)
+        val answer = arrayOf<JSONObject?>(null)
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                Executor { command -> command.run() },
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val buffer = result.hardwareBuffer
+                            val full = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                            buffer.close()
+                            if (full == null) {
+                                answer[0] = error("Android returned no screenshot pixels")
+                                return
+                            }
+                            val edge = maxOf(full.width, full.height)
+                            val scaled = if (edge > 1280) {
+                                val ratio = 1280f / edge
+                                Bitmap.createScaledBitmap(full, (full.width * ratio).toInt(), (full.height * ratio).toInt(), true)
+                            } else full
+                            val bytes = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 80, bytes)
+                            answer[0] = JSONObject()
+                                .put("ok", true)
+                                .put("image", "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+                                .put("width", scaled.width)
+                                .put("height", scaled.height)
+                            if (scaled !== full) scaled.recycle()
+                            full.recycle()
+                        } catch (e: Exception) {
+                            answer[0] = error("Screenshot failed: ${e.message}")
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        answer[0] = error("Android refused the screenshot (error $errorCode)")
+                        latch.countDown()
+                    }
+                },
+            )
+            if (!latch.await(8, TimeUnit.SECONDS)) return error("Screenshot timed out")
+            return answer[0] ?: error("Screenshot produced no answer")
+        } catch (e: Exception) {
+            return error("Screenshot failed: ${e.message}")
+        }
     }
 
     private fun apps(query: String): JSONObject {

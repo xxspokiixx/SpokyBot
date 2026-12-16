@@ -336,11 +336,38 @@ AccessibilityService — no Composio, no cloud, no adb:
   phone proxy** (`server/drivers/phone-proxy.ts`), including the per-turn
   phone claim protocol and `batch` (up to 12 steps, plus a `wait` step, one
   call); unreachable service answers with precise grant
-  steps. `phoneIntegration()` (server/index.ts) swaps the adb proxy for it
-  on android when the staged file exists.
+  steps. `phoneIntegration()` (server/index.ts) honours `OMB_PHONE_PROXY_PATH`
+  when the harness exports it, but an engine turn does not currently mount
+  this MCP — see below.
 - Verified on-device over stdio: `status` → granted; `list_apps` → finds
   Settings; `open_app("settings")` → opens; `read_screen` → the live
   window's tree; `press back` → works.
+- `screenshot` returns a real JPEG through the same socket. It uses the
+  accessibility service's own `takeScreenshot()` (`canTakeScreenshot` in
+  `device_apps_service.xml`), not MediaProjection: no consent dialog, no
+  extra permission and no persistent screen sharing. Pixels are scaled to
+  1280 px on the long edge before JPEG encoding. Needs Android 14+; the
+  tool answers with an explicit error below that.
+- The loopback socket is authenticated. `NodeHostService` creates one token
+  per install in `files/device-apps-token`, exports it as
+  `OMB_ANDROID_APPS_TOKEN`, and `phoneIntegration()` passes it only to the
+  phone MCP; every JSON command carries it and the service compares it in
+  constant time. A command from any other app on the device is refused.
+- `NodeHostService` also exports `OMB_PHONE_PROXY_PATH` pointing at the staged
+  `linux/android-device-phone.mjs`, and `phoneIntegration()` uses it instead
+  of the bundled ADB proxy. Without this, a bot turn tries USB debugging and
+  reports a false error on a phone that has no cable.
+- The in-app bot still cannot use these tools in a normal turn. Several mounts
+  were tried and reverted: ACP `mcpServers` (OpenCode inside the proot guest
+  cannot spawn the host's `libnodeexec.so`), an HTTP bridge with a turn token,
+  a V1/V2 `opencode.json` MCP server, and a prefixed mount on the working
+  `agents` MCP. Instrumenting `session/new` showed the exact payload reaching
+  OpenCode: `agents`, `browser`, and the phone server under all three tags —
+  `device` (the canonical `PHONE_MCP_SERVER`), `phone`, and `tablet` — in
+  different orders and with only two servers. OpenCode connected only to
+  `agents`/`browser` and never called the phone endpoint, so the tag is not the
+  cause. The direct socket path above is verified; the engine path is not.
+  Do not assume the bot can drive the phone from a conversation.
 - Grant UX: after each app reinstall Android resets the grant — re-enable
   "OpenMausBot app control" in Accessibility settings. adb grants
   (`settings put secure enabled_accessibility_services`) work for testing

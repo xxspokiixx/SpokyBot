@@ -725,11 +725,17 @@ class Engine implements DataEngine {
       this.loaded = { binding: loadBinding(directory) };
     } catch (error) {
       const detail = (error instanceof Error ? error.message : String(error)).split("\n")[0].trim();
-      const where = directory ? `from ${directory}` : "from the server's node_modules";
-      const action = directory
-        ? "Reinstall OpenMausBot, or point OMB_DUCKDB_DIR at a folder holding node_modules/@duckdb."
-        : "Run pnpm install, or set OMB_DUCKDB_DIR to a folder holding node_modules/@duckdb.";
-      this.loaded = { reason: `DuckDB did not load ${where}: ${detail}. ${action}` };
+      if (process.platform === "android") {
+        this.loaded = {
+          reason: "Data sheets (DuckDB) are not supported on Android yet because DuckDB does not provide a native Android runtime.",
+        };
+      } else {
+        const where = directory ? `from ${directory}` : "from the server's node_modules";
+        const action = directory
+          ? "Reinstall OpenMausBot, or point OMB_DUCKDB_DIR at a folder holding node_modules/@duckdb."
+          : "Run pnpm install, or set OMB_DUCKDB_DIR to a folder holding node_modules/@duckdb.";
+        this.loaded = { reason: `DuckDB did not load ${where}: ${detail}. ${action}` };
+      }
     }
     return this.loaded;
   }

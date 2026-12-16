@@ -1,6 +1,7 @@
 // `browserEngine` in config.json.
 import { z } from "zod";
 
+import { androidGuest } from "../android-guest.ts";
 import { browserEgressConfigSchema, type BrowserEgressConfig } from "./egress/policy.ts";
 
 const CDP_PORT = /^[0-9]{1,5}$/;
@@ -35,6 +36,7 @@ export interface BrowserEngineConfig {
   engine?: BrowserEngineKind;
 }
 
-export function browserEngineKind(cfg: { browserEngine?: BrowserEngineConfig }): BrowserEngineKind {
-  return cfg.browserEngine?.engine === "chrome" ? "chrome" : "agent-browser";
+export function browserEngineKind(cfg: { browserEngine?: BrowserEngineConfig }, env: NodeJS.ProcessEnv = process.env): BrowserEngineKind {
+  if (cfg.browserEngine?.engine) return cfg.browserEngine.engine;
+  return androidGuest(env) ? "chrome" : "agent-browser";
 }

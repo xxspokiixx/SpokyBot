@@ -25,6 +25,7 @@ import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
 import { teamComputerAssignment, teamComputerCreate, teamComputerOwner, type TeamComputerRecord, type TeamComputers } from "../team-computers.ts";
 import * as vps from "../vps-computer.ts";
+import { generateVpsSshKey, getVpsSshSetup, importVpsSshKey, testVpsSshConnection } from "../vps-ssh-setup.ts";
 import { vpsAliasesInPlay } from "../vps-hosts.ts";
 import type { BusyFlag, RemoteComputerProvider } from "./config.ts";
 import { createComputerFramesRoutes } from "./computer-frames.ts";
@@ -243,6 +244,31 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         undefined,
         vpsAliasesInPlay(cfg, store.bots),
       ));
+    }
+    if (method === "GET" && path === "/api/computers/vps/ssh-setup") {
+      res.setHeader("cache-control", "private, no-store");
+      return json(res, 200, getVpsSshSetup(cfg));
+    }
+    if (method === "POST" && path === "/api/computers/vps/ssh-key") {
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        return json(res, 415, { error: "content-type must be application/json" });
+      }
+      const body = await readBody(req);
+      if (body?.action === "import") {
+        if (typeof body.privateKey !== "string") return json(res, 400, { error: "privateKey must be a string" });
+        return json(res, 200, await importVpsSshKey(body.privateKey));
+      }
+      return json(res, 200, await generateVpsSshKey(body?.overwrite === true));
+    }
+    if (method === "POST" && path === "/api/computers/vps/test") {
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        return json(res, 415, { error: "content-type must be application/json" });
+      }
+      const body = await readBody(req);
+      if (typeof body?.target !== "string" || !body.target.trim()) {
+        return json(res, 400, { error: "target must be a non-empty user@host or SSH alias" });
+      }
+      return json(res, 200, await testVpsSshConnection(body.target));
     }
     m = path.match(/^\/api\/computers\/vps\/([\w-]+)\/remove$/);
     if (m && method === "POST") {
