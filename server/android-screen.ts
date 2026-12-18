@@ -10,7 +10,7 @@ export interface AndroidScreen {
 interface ServiceAnswer {
   ok?: boolean;
   error?: string;
-  nodes?: Array<{ text?: string; description?: string; className?: string }>;
+  nodes?: Array<{ text?: string; description?: string; className?: string; id?: string }>;
 }
 
 interface Options {
@@ -81,10 +81,37 @@ function askService(payload: Record<string, unknown>, options: Options = {}): Pr
   });
 }
 
+/** The lock screen and a blank display both expose only SystemUI nodes; neither can show an app's view. */
+export function screenIsLocked(nodes: ServiceAnswer["nodes"]): boolean {
+  const all = nodes ?? [];
+  if (all.length === 0) return true;
+  return all.every((node) => (node.id ?? "").startsWith("com.android.systemui") || (node.className ?? "").includes("SurfaceView"));
+}
+
 export async function readAndroidScreen(options: Options = {}): Promise<AndroidScreen> {
   const answer = await askService({ action: "screen" }, options);
+  if (screenIsLocked(answer.nodes)) {
+    throw new Error("The phone is locked or its screen is off. Unlock it and leave the app open, then try again. Notifications still work while locked.");
+  }
   const lines = screenLines(answer.nodes);
   return { lines, text: lines.join("\n") || "No accessible text is visible on the screen." };
+}
+
+export interface PhoneStep {
+  action: string;
+  fields?: Record<string, unknown>;
+  wait_ms?: number;
+}
+
+/** Runs a known navigation sequence in one call: the wins are the model round trips, not the socket. */
+export async function runAndroidBatch(steps: PhoneStep[], options: Options = {}): Promise<AndroidScreen> {
+  for (const step of steps) {
+    await sendAndroidAction(step.action, step.fields ?? {}, options);
+    if (step.wait_ms && step.wait_ms > 0 && step.wait_ms <= 1500) {
+      await new Promise((resolve) => setTimeout(resolve, step.wait_ms));
+    }
+  }
+  return readAndroidScreen(options);
 }
 
 export function sendAndroidAction(action: string, fields: Record<string, unknown>, options: Options = {}): Promise<ServiceAnswer> {

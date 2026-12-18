@@ -7,7 +7,8 @@ export const PHONE_DATA_TOOL = "phone_data";
 export const OPEN_APP_TOOL = "android_open_app";
 export const SCREEN_TOOL = "phone_screen";
 export const ACTION_TOOL = "phone_action";
-export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL, ACTION_TOOL]);
+export const BATCH_TOOL = "phone_batch";
+export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL, ACTION_TOOL, BATCH_TOOL]);
 
 export const PHONE_DATA_TOOL_DEFINITIONS = [{
   name: PHONE_DATA_TOOL,
@@ -42,12 +43,38 @@ export const PHONE_DATA_TOOL_DEFINITIONS = [{
     },
     required: ["action"],
   },
+}, {
+  name: BATCH_TOOL,
+  description: "Run a known phone navigation sequence and return the final screen text in one call. Use this instead of several phone_action and phone_screen calls when you already know the steps, for example open Slack, tap_text 'Search', type 'Outlook Calendar', tap the result, tap_text 'Home', tap_text 'Tomorrow'. Each step is {action, fields, wait_ms?}; use wait_ms 300 after opening an app. At most 10 steps. Same restrictions as phone_action: no secrets, sending or settings changes.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      steps: {
+        type: "array",
+        minItems: 1,
+        maxItems: 10,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            action: { type: "string", enum: ["open", "tap_text", "tap", "press", "swipe", "type"] },
+            fields: { type: "object", description: "name, text, x, y, key or direction for this action." },
+            wait_ms: { type: "integer", minimum: 0, maximum: 1500 },
+          },
+          required: ["action"],
+        },
+      },
+    },
+    required: ["steps"],
+  },
 }] as const;
 
 export async function callPhoneDataTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   if (name === OPEN_APP_TOOL) return callOpenAppTool(args, context);
   if (name === SCREEN_TOOL) return callScreenTool(context);
   if (name === ACTION_TOOL) return callActionTool(args, context);
+  if (name === BATCH_TOOL) return callBatchTool(args, context);
   const { ok, body } = await context.client.apiResponse("/api/internal/android-phone-data");
   if (!ok || !body || typeof body !== "object" || !("snapshot" in body) || !body.snapshot) {
     return { text: "No phone data is available yet. The person must open SpokyBot on the phone and grant access to calls, SMS, contacts and calendar.", isError: true };
@@ -61,6 +88,20 @@ async function callScreenTool(context: ToolCallContext): Promise<ToolCallResult>
   if ("error" in body && body.error) return { text: String(body.error), isError: true };
   if (!("screen" in body) || !body.screen || typeof body.screen !== "object" || !("text" in body.screen)) {
     return { text: "The phone screen could not be read.", isError: true };
+  }
+  return { text: String(body.screen.text) };
+}
+
+async function callBatchTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/android-batch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  if (!ok || !body || typeof body !== "object") return { text: "The phone sequence could not be run.", isError: true };
+  if ("error" in body && body.error) return { text: String(body.error), isError: true };
+  if (!("screen" in body) || !body.screen || typeof body.screen !== "object" || !("text" in body.screen)) {
+    return { text: "The phone sequence could not be read back.", isError: true };
   }
   return { text: String(body.screen.text) };
 }

@@ -1,6 +1,6 @@
 // POST /api/internal/android-phone-data: the phone WebView pushes a read-only snapshot; GET reads it for the agents tool.
 import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceCommands, type PhoneSnapshot } from "../android-phone-data.ts";
-import { androidActionAllowed, readAndroidScreen, sendAndroidAction } from "../android-screen.ts";
+import { androidActionAllowed, readAndroidScreen, runAndroidBatch, sendAndroidAction, type PhoneStep } from "../android-screen.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
@@ -23,6 +23,26 @@ export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, met
     if (!androidActionAllowed(action, candidate)) return json(res, 400, { error: "action is not allowed" });
     try {
       return json(res, 200, { result: await sendAndroidAction(action, candidate) });
+    } catch (error) {
+      return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  if (path === "/api/internal/android-batch" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be an object" });
+    const raw = "steps" in body ? body.steps : undefined;
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 10) return json(res, 400, { error: "steps must be 1 to 10 actions" });
+    const steps: PhoneStep[] = [];
+    for (const step of raw) {
+      if (!step || typeof step !== "object" || Array.isArray(step)) return json(res, 400, { error: "each step must be an object" });
+      const action = "action" in step ? step.action : undefined;
+      const fields = "fields" in step && step.fields && typeof step.fields === "object" && !Array.isArray(step.fields)
+        ? step.fields as Record<string, unknown> : {};
+      if (typeof action !== "string" || !androidActionAllowed(action, fields)) return json(res, 400, { error: "a step is not allowed" });
+      steps.push({ action, fields, ...("wait_ms" in step && typeof step.wait_ms === "number" ? { wait_ms: step.wait_ms } : {}) });
+    }
+    try {
+      return json(res, 200, { screen: await runAndroidBatch(steps) });
     } catch (error) {
       return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
     }
