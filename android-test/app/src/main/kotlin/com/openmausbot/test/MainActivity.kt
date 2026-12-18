@@ -372,6 +372,20 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun backgroundStopJson(): String = try {
+                    val state = File("/data/local/tmp/omb-agent.json")
+                    val pid = runCatching {
+                        Regex("\"pid\":(\\d+)").find(state.readText())?.groupValues?.get(1)?.toIntOrNull()
+                    }.getOrNull()
+                    val adb = AdbClient(this@MainActivity)
+                    if (pid != null) adb.shell("127.0.0.1", 5555, "kill $pid", 8_000, false)
+                    adb.shell("127.0.0.1", 5555, "rm -f /data/local/tmp/omb-agent.json", 8_000, false)
+                    "{\"ok\":true}"
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                @android.webkit.JavascriptInterface
                 fun pairDeviceJson(code: String): String = try {
                     AdbPairing(this@MainActivity).pair(code)
                 } catch (e: Exception) {
@@ -396,7 +410,11 @@ class MainActivity : Activity() {
                         val command = when (action) {
                             "tap" -> "input -d $display tap ${fields.optInt("x")} ${fields.optInt("y")}"
                             "swipe" -> "input -d $display swipe ${fields.optInt("x")} ${fields.optInt("y")} ${fields.optInt("x2")} ${fields.optInt("y2")} 300"
-                            "key" -> "input -d $display keyevent ${fields.optString("key")}"
+                            "key" -> {
+                                val key = fields.optString("key")
+                                if (!key.matches(Regex("[A-Za-z_0-9]+"))) return "{\"error\":\"Invalid key\"}"
+                                "input -d $display keyevent $key"
+                            }
                             else -> return "{\"error\":\"Unknown input action\"}"
                         }
                         AdbClient(this@MainActivity).shell("127.0.0.1", 5555, command, 8_000, false)

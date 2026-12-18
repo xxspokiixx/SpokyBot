@@ -24,5 +24,7 @@ describe("the Android phone snapshot", () => {
     expect(takeDeviceCommands()).toEqual([]);
     queueDeviceCommand({ kind: "wake" });
     expect(takeDeviceCommands()).toEqual([{ kind: "wake" }]);
+    queueDeviceCommand({ kind: "input", fields: { action: "tap", x: 10, y: 20 } });
+    expect(takeDeviceCommands()).toEqual([{ kind: "input", fields: { action: "tap", x: 10, y: 20 } }]);
   });
 });

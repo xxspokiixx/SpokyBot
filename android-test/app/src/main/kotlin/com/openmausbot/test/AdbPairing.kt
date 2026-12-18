@@ -27,6 +27,7 @@ class AdbPairing(private val context: Context) {
     fun pair(code: String): String {
         if (!code.matches(Regex("\\d{6}"))) return "{\"error\":\"Enter the 6-digit pairing code\"}"
         val endpoint = discover() ?: return "{\"error\":\"Pairing server not found. Turn on Wireless debugging and open 'Pair device with pairing code'.\"}"
+        var stage = "setup"
         return try {
             val keyStore = KeyStore.getInstance("PKCS12").apply {
                 context.assets.open("omb/adb-host.p12").use { load(it, "spokybot".toCharArray()) }
@@ -39,33 +40,27 @@ class AdbPairing(private val context: Context) {
                 override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>?, authType: String?) {}
                 override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
             }
-            val ssl = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, arrayOf<TrustManager>(trustAll), null) }
+            stage = "ssl"
+            val provider = org.conscrypt.Conscrypt.newProvider()
+            val ssl = SSLContext.getInstance("TLS", provider).apply { init(kmf.keyManagers, arrayOf<TrustManager>(trustAll), null) }
             val socket = ssl.socketFactory.createSocket() as SSLSocket
             socket.enabledProtocols = arrayOf("TLSv1.3")
+            stage = "handshake"
             socket.connect(java.net.InetSocketAddress(endpoint.host, endpoint.port), 10_000)
+            socket.soTimeout = 15_000
             socket.startHandshake()
-            val conscrypt = Class.forName("com.android.org.conscrypt.Conscrypt")
-            val visible = conscrypt.methods.filter { it.name == "exportKeyingMaterial" }
-            val hidden = if (visible.isEmpty()) runCatching {
-                val bypass = Class.forName("dalvik.system.HiddenApiBypass")
-                @Suppress("UNCHECKED_CAST")
-                (bypass.getMethod("getDeclaredMethods", Class::class.java).invoke(null, conscrypt) as Array<java.lang.reflect.Method>)
-                    .filter { it.name == "exportKeyingMaterial" }
-            }.getOrDefault(emptyList()) else emptyList()
-            val candidates = visible + hidden
-            val export = candidates.firstOrNull {
-                it.parameterTypes.size == 4 && it.parameterTypes[0].isAssignableFrom(socket.javaClass)
-            } ?: candidates.firstOrNull { it.parameterTypes.size == 4 }
-            ?: throw IllegalStateException("export methods: ${candidates.joinToString { m -> m.parameterTypes.joinToString { t -> t.name } }}")
-            export.isAccessible = true
-            val exporter = export.invoke(null, socket, "adb-label", null, 64) as ByteArray
+            stage = "export"
+            val exporter = org.conscrypt.Conscrypt.exportKeyingMaterial(socket, "adb-label", null, 64)
             val password = code.toByteArray() + exporter
             val spake = Spake2Context(Spake2Role.ALICE, "adb pair client\u0000".toByteArray(), "adb pair server\u0000".toByteArray())
             val output = socket.outputStream
             val input = socket.inputStream
             val ourMessage = spake.generateMessage(password)
-            writePacket(output, 1, ourMessage)
-            val (_, peerMessage) = readPacket(input)
+            stage = "spake"
+            writePacket(output, 0, ourMessage)
+            val (peerType, peerMessage) = readPacket(input)
+            if (peerType != 0) throw IllegalStateException("Unexpected SPAKE2 packet type $peerType")
+            stage = "cipher"
             val shared = spake.processMessage(peerMessage)
             val aesKey = hkdf(shared)
             val peerInfo = ByteArray(8192)
@@ -73,15 +68,16 @@ class AdbPairing(private val context: Context) {
             val publicBlob = AdbClient(context).publicKeyPem()
             val payload = publicBlob.toByteArray().copyOf(peerInfo.size - 1)
             payload.copyInto(peerInfo, 1)
-            writePacket(output, 2, encrypt(aesKey, 0, peerInfo))
+            stage = "peerinfo"
+            writePacket(output, 1, encrypt(aesKey, 0, peerInfo))
             val (type, encryptedPeer) = readPacket(input)
-            if (type != 2) throw IllegalStateException("Unexpected pairing packet $type")
+            if (type != 1) throw IllegalStateException("Unexpected pairing packet $type")
             val decrypted = decrypt(aesKey, 0, encryptedPeer)
             if (decrypted.size != 8192) throw IllegalStateException("Peer info size ${decrypted.size}")
             socket.close()
             "{\"ok\":true,\"host\":\"${endpoint.host}\",\"port\":${endpoint.port},\"peerType\":${decrypted[0]}}"
         } catch (e: Exception) {
-            val detail = generateSequence<Throwable>(e) { it.cause }.map { it.toString() }.take(4).joinToString(" <- ")
+            val detail = "stage=$stage " + generateSequence<Throwable>(e) { it.cause }.map { it.toString() }.take(4).joinToString(" <- ")
             "{\"error\":${org.json.JSONObject.quote(detail)}}"
         }
     }
@@ -104,6 +100,7 @@ class AdbPairing(private val context: Context) {
         }
         val type = header[1].toInt()
         val length = ByteBuffer.wrap(header, 2, 4).int
+        if (length !in 1..65_536) throw IllegalStateException("Pairing packet length $length is out of range")
         val payload = ByteArray(length)
         offset = 0
         while (offset < length) {

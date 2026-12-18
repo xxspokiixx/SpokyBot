@@ -612,6 +612,33 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       subtitle: "Calls, SMS, contacts, calendar, notifications",
       icon: <Smartphone size={18} />,
       onSelect: () => { phoneBridge.requestPhonePermissions?.(); phoneBridge.openNotificationSettings?.(); },
+    }, {
+      key: "background-phone",
+      label: "Background phone",
+      subtitle: "Run apps on a separate display",
+      icon: <Smartphone size={18} />,
+      onSelect: () => {
+        const result = phoneBridge.backgroundShellJson?.();
+        if (result) window.alert(result);
+      },
+    }, {
+      key: "pair-phone",
+      label: "Pair phone control",
+      subtitle: "Enter the 6-digit wireless debugging code",
+      icon: <Smartphone size={18} />,
+      onSelect: () => {
+        const code = window.prompt("Pairing code from Settings > Wireless debugging");
+        if (code && phoneBridge.pairDeviceJson) window.alert(phoneBridge.pairDeviceJson(code));
+      },
+    }, {
+      key: "stop-background-phone",
+      label: "Stop background phone",
+      subtitle: "Close the separate display",
+      icon: <Smartphone size={18} />,
+      onSelect: () => {
+        const result = phoneBridge.backgroundStopJson?.();
+        if (result) window.alert(result);
+      },
     }] : simple
       ? simplePhoneItems({ connected: phone.kind === "connected", onGetApp: () => setPhoneAppOpen(true) })
       : phoneMenuItems({
