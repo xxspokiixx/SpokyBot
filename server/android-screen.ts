@@ -1,5 +1,5 @@
-// Read the live Android screen through the app's granted AccessibilityService. The service listens
-// on loopback and checks a per-install token; no adb or root is involved.
+// Drive and read the live Android screen through the app's granted AccessibilityService. The service
+// listens on loopback and checks a per-install token; no adb or root is involved.
 import { connect, type Socket } from "node:net";
 
 export interface AndroidScreen {
@@ -13,6 +13,13 @@ interface ServiceAnswer {
   nodes?: Array<{ text?: string; description?: string; className?: string }>;
 }
 
+interface Options {
+  port?: number;
+  token?: string;
+  connectFn?: (port: number, host: string, onConnect: () => void) => Socket;
+  timeoutMs?: number;
+}
+
 /** One line per accessible label, in screen order. Pure layout nodes contribute nothing. */
 export function screenLines(nodes: ServiceAnswer["nodes"]): string[] {
   return (nodes ?? [])
@@ -21,12 +28,17 @@ export function screenLines(nodes: ServiceAnswer["nodes"]): string[] {
     .slice(0, 250);
 }
 
-export function readAndroidScreen(options: {
-  port?: number;
-  token?: string;
-  connectFn?: (port: number, host: string, onConnect: () => void) => Socket;
-  timeoutMs?: number;
-} = {}): Promise<AndroidScreen> {
+/** Navigation only. Typing is limited to plain app/channel names so a bot cannot enter a secret or a command. */
+const ALLOWED_ACTIONS = new Set(["open", "tap_text", "tap", "press", "swipe", "type"]);
+const SAFE_TEXT = /^[A-Za-z0-9 _.,@-]{1,80}$/;
+
+export function androidActionAllowed(action: string, fields: Record<string, unknown> = {}): boolean {
+  if (!ALLOWED_ACTIONS.has(action)) return false;
+  if (action !== "type") return true;
+  return typeof fields.text === "string" && SAFE_TEXT.test(fields.text);
+}
+
+function askService(payload: Record<string, unknown>, options: Options = {}): Promise<ServiceAnswer> {
   const port = options.port ?? Number(process.env.OMB_ANDROID_APPS_PORT ?? 8798);
   const token = options.token ?? process.env.OMB_ANDROID_APPS_TOKEN?.trim() ?? "";
   if (!token) return Promise.reject(new Error("App control is not available in this build."));
@@ -43,7 +55,7 @@ export function readAndroidScreen(options: {
       callback();
     };
     const client = open(port, "127.0.0.1", () => {
-      client.write(JSON.stringify({ action: "screen", token }) + "\n");
+      client.write(JSON.stringify({ ...payload, token }) + "\n");
     });
     client.setEncoding("utf8");
     client.on("data", (chunk: string) => {
@@ -58,14 +70,24 @@ export function readAndroidScreen(options: {
         return;
       }
       if (!answer.ok) {
-        finish(() => reject(new Error(answer.error ?? "The app control service refused the read.")));
+        finish(() => reject(new Error(answer.error ?? "The app control service refused the request.")));
         return;
       }
-      const lines = screenLines(answer.nodes);
-      finish(() => resolve({ lines, text: lines.join("\n") || "No accessible text is visible on the screen." }));
+      finish(() => resolve(answer));
     });
     client.on("error", () => {
       finish(() => reject(new Error("Enable SpokyBot app control in Settings → Accessibility, then try again.")));
     });
   });
+}
+
+export async function readAndroidScreen(options: Options = {}): Promise<AndroidScreen> {
+  const answer = await askService({ action: "screen" }, options);
+  const lines = screenLines(answer.nodes);
+  return { lines, text: lines.join("\n") || "No accessible text is visible on the screen." };
+}
+
+export function sendAndroidAction(action: string, fields: Record<string, unknown>, options: Options = {}): Promise<ServiceAnswer> {
+  if (!androidActionAllowed(action, fields)) return Promise.reject(new Error(`Action "${action}" is not allowed with those fields.`));
+  return askService({ action, ...fields }, options);
 }

@@ -1,12 +1,28 @@
 // POST /api/internal/android-phone-data: the phone WebView pushes a read-only snapshot; GET reads it for the agents tool.
 import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceCommands, type PhoneSnapshot } from "../android-phone-data.ts";
-import { readAndroidScreen } from "../android-screen.ts";
+import { androidActionAllowed, readAndroidScreen, sendAndroidAction } from "../android-screen.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
   if (path === "/api/internal/android-screen" && method === "GET") {
     try {
       return json(res, 200, { screen: await readAndroidScreen() });
+    } catch (error) {
+      return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  if (path === "/api/internal/android-action" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be an object" });
+    const action = "action" in body ? body.action : undefined;
+    if (typeof action !== "string") return json(res, 400, { error: "action is required" });
+    const candidate: Record<string, unknown> = {};
+    for (const key of ["name", "text", "x", "y", "key", "direction", "exact", "index", "duration_ms", "distance"]) {
+      if (key in body) candidate[key] = (body as Record<string, unknown>)[key];
+    }
+    if (!androidActionAllowed(action, candidate)) return json(res, 400, { error: "action is not allowed" });
+    try {
+      return json(res, 200, { result: await sendAndroidAction(action, candidate) });
     } catch (error) {
       return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
     }

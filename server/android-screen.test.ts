@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { screenLines } from "./android-screen.ts";
+import { androidActionAllowed, screenLines } from "./android-screen.ts";
 
 describe("Android screen text", () => {
+  it("allows navigation but not typing or messaging", () => {
+    expect(androidActionAllowed("tap_text")).toBe(true);
+    expect(androidActionAllowed("open")).toBe(true);
+    expect(androidActionAllowed("type", { text: "Outlook Calendar" })).toBe(true);
+    expect(androidActionAllowed("type", { text: "hunter2\n" })).toBe(false);
+    expect(androidActionAllowed("send")).toBe(false);
+  });
+
   it("keeps accessible labels in screen order and drops empty ones", () => {
     expect(screenLines([
       { text: "Outlook Calendar" },

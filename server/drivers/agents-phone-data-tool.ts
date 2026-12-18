@@ -6,7 +6,8 @@ import type { Json } from "./agents-client.ts";
 export const PHONE_DATA_TOOL = "phone_data";
 export const OPEN_APP_TOOL = "android_open_app";
 export const SCREEN_TOOL = "phone_screen";
-export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL]);
+export const ACTION_TOOL = "phone_action";
+export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL, ACTION_TOOL]);
 
 export const PHONE_DATA_TOOL_DEFINITIONS = [{
   name: PHONE_DATA_TOOL,
@@ -25,11 +26,28 @@ export const PHONE_DATA_TOOL_DEFINITIONS = [{
   name: SCREEN_TOOL,
   description: "Read the text currently visible on the person's Android phone screen through the granted accessibility service. Use this when the person asks you to review, check or look at what is open on their phone — for example 'revisa mi juntas de mañana' while Slack shows Outlook Calendar › Home › Tomorrow, or 'what does this channel say'. It returns the accessible labels in screen order, including meeting titles and times. Read-only: it does not tap, type or change anything. If the person asks for tomorrow's meetings from their own calendar rather than the open screen, use phone_data instead.",
   inputSchema: { type: "object", additionalProperties: false, properties: {} },
+}, {
+  name: ACTION_TOOL,
+  description: "Act on the person's Android phone to reach a view they asked you to review. Use it when the app or screen is not already open: open an app by name, tap_text an accessible label, tap coordinates from phone_screen, press a key, swipe, or type a plain app/channel name into a search field. Then call phone_screen to read the result. Typing accepts only short plain text — never passwords, codes, payment details or commands. It cannot send messages, post, buy or change settings.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      action: { type: "string", enum: ["open", "tap_text", "tap", "press", "swipe", "type"], description: "What to do." },
+      name: { type: "string", description: "App name for open, e.g. Slack." },
+      text: { type: "string", description: "Visible label for tap_text." },
+      x: { type: "number" }, y: { type: "number" },
+      key: { type: "string", description: "back, home, recent, enter, up, down, left, right." },
+      direction: { type: "string", description: "up, down, left, right for swipe." },
+    },
+    required: ["action"],
+  },
 }] as const;
 
 export async function callPhoneDataTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   if (name === OPEN_APP_TOOL) return callOpenAppTool(args, context);
   if (name === SCREEN_TOOL) return callScreenTool(context);
+  if (name === ACTION_TOOL) return callActionTool(args, context);
   const { ok, body } = await context.client.apiResponse("/api/internal/android-phone-data");
   if (!ok || !body || typeof body !== "object" || !("snapshot" in body) || !body.snapshot) {
     return { text: "No phone data is available yet. The person must open SpokyBot on the phone and grant access to calls, SMS, contacts and calendar.", isError: true };
@@ -45,6 +63,18 @@ async function callScreenTool(context: ToolCallContext): Promise<ToolCallResult>
     return { text: "The phone screen could not be read.", isError: true };
   }
   return { text: String(body.screen.text) };
+}
+
+async function callActionTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const fields = typeof args === "object" && args ? args : {};
+  const { ok, body } = await context.client.apiResponse("/api/internal/android-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(fields),
+  });
+  if (!ok || !body || typeof body !== "object") return { text: "The phone action could not be performed.", isError: true };
+  if ("error" in body && body.error) return { text: String(body.error), isError: true };
+  return { text: `Done: ${String("action" in fields ? fields.action : "action")}. Read the screen to see the result.` };
 }
 
 async function callOpenAppTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
