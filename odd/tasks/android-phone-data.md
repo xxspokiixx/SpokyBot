@@ -9,6 +9,7 @@ S3 (acceptance): on Android 16 / NX733J, after granting READ_CALL_LOG, READ_SMS,
 S4 (non-goal): Wireless Debug / shell-tier access stays out.
 S5 (verbatim user request): "podemos tener acceso a apps instaladas? por ejemplo quiero pedirle al bot que abra la app de slack y revise un canal"
 S6 (verbatim user request): "Que se vea lo que lleva descargado."
+S7 (verbatim user request): "conecte el celular , deje abierto slack y el canal y opcion seleccionada que quiero revisar (Outlook calendar>Home>Tomorrow) haz los ajustes y pruebas para que el bot pueda hacer esa tarea cuando le pida 'revisa mi juntas de mañana '"
 
 ## Tasks
 
@@ -17,6 +18,7 @@ S6 (verbatim user request): "Que se vea lo que lleva descargado."
 - T3 — S2,S3 — inline — MCP tools for the bot reading the snapshot; status: done — `agents_phone_data`; commit: none.
 - T4 — S1-S4 — focused tests, typecheck, on-device verification; status: done — 93 tests green, real call/SMS/calendar answers; commit: none.
 - T5 — S5,S6 — installed-app list, `agents_android_open_app` tool with a queued command channel, notification `channel` field, and MB download progress; status: done — 94 tests green, on-device bot turn and progress verified; commit: 7af380a6d7.
+- T6 — S7 — `phone_screen` tool reading the live accessibility tree, explicit Android prompt rule, asset manifest so new server chunks actually reach the device; status: done — real turn used `agents_phone_screen`; commit: pending.
 
 ## Log
 
@@ -35,3 +37,5 @@ L6 (2026-12-18, tablet `R52RC08JS2E`): Added `QUERY_ALL_PACKAGES`, Kotlin `insta
 L7 (2026-12-18, S6): The 0% progress the user saw came from the earlier APK whose status bridge used the wrong DownloadManager column. Current bridge exposes `bytes`/`total` and the overlay renders `24% · 111 MB of 460 MB` with a matching 24% bar during a real download. A background WebView throttles its 1 s poll, so progress only ticks while SpokyBot is foregrounded; the download itself continues.
 
 L8 (2026-12-18): Commit `7af380a6d7` pushed; CI run `50250020686` succeeded and published `v0.7697.0` as Latest. Tablet `/api/updates/check` reports `latest=0.7697.0 available=true`. RDD assess was medium / `under_budget` once generated assets were stashed and untracked files declared; the initial high was `unassessable` noise, not a risk signal. Generated assets remain in stash@{0}; CI regenerates them.
+
+L9 (2026-12-18, phone `323950177621`): The bot first answered "revisa mi juntas de mañana" from `agents_phone_data` local calendar events, not from the Slack view the person left open. Added `phone_screen`: `server/android-screen.ts` connects to the app's loopback accessibility socket (token from `OMB_ANDROID_APPS_TOKEN`), sends `{action:"screen"}`, and returns accessible labels in order; `GET /api/internal/android-screen` exposes it and `agents_phone_screen` calls it. Two deployment problems surfaced: (1) tool descriptions alone did not change tool choice, so `ANDROID_FAST_PATH_PROMPT` now explicitly says to call `phone_screen` first when the person asks to review something left open; (2) the phone kept the old server bundle because Android `AssetManager.list()` truncated the 108-chunk directory at 63 files, so a newly emitted chunk never arrived. `prepare-android-assets.mjs` now writes `MANIFEST.txt` with every staged path and Kotlin `copyManifestAssets` copies exactly those paths. Android also resets `enabled_accessibility_services` on every APK reinstall, so it was re-enabled by adb for the test. Final real turn: `agents_phone_screen` ok=true and the bot answered from the visible Slack Outlook Calendar › Tomorrow text ("Your schedule for Saturday, December 19, 2026 is empty"), noting the local calendar differs. Typecheck clean, 71 focused tests green.

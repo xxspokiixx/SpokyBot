@@ -1,0 +1,71 @@
+// Read the live Android screen through the app's granted AccessibilityService. The service listens
+// on loopback and checks a per-install token; no adb or root is involved.
+import { connect, type Socket } from "node:net";
+
+export interface AndroidScreen {
+  lines: string[];
+  text: string;
+}
+
+interface ServiceAnswer {
+  ok?: boolean;
+  error?: string;
+  nodes?: Array<{ text?: string; description?: string; className?: string }>;
+}
+
+/** One line per accessible label, in screen order. Pure layout nodes contribute nothing. */
+export function screenLines(nodes: ServiceAnswer["nodes"]): string[] {
+  return (nodes ?? [])
+    .map((node) => [node.text, node.description].filter(Boolean).join(" • ").trim())
+    .filter((line) => line.length > 0)
+    .slice(0, 250);
+}
+
+export function readAndroidScreen(options: {
+  port?: number;
+  token?: string;
+  connectFn?: (port: number, host: string, onConnect: () => void) => Socket;
+  timeoutMs?: number;
+} = {}): Promise<AndroidScreen> {
+  const port = options.port ?? Number(process.env.OMB_ANDROID_APPS_PORT ?? 8798);
+  const token = options.token ?? process.env.OMB_ANDROID_APPS_TOKEN?.trim() ?? "";
+  if (!token) return Promise.reject(new Error("App control is not available in this build."));
+  const open = options.connectFn ?? connect;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      client.destroy();
+      reject(new Error("The app control service did not answer in time."));
+    }, options.timeoutMs ?? 8_000);
+    let buffer = "";
+    const finish = (callback: () => void) => {
+      clearTimeout(timer);
+      client.destroy();
+      callback();
+    };
+    const client = open(port, "127.0.0.1", () => {
+      client.write(JSON.stringify({ action: "screen", token }) + "\n");
+    });
+    client.setEncoding("utf8");
+    client.on("data", (chunk: string) => {
+      buffer += chunk;
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      let answer: ServiceAnswer;
+      try {
+        answer = JSON.parse(buffer.slice(0, end)) as ServiceAnswer;
+      } catch {
+        finish(() => reject(new Error("The app control service sent a malformed answer.")));
+        return;
+      }
+      if (!answer.ok) {
+        finish(() => reject(new Error(answer.error ?? "The app control service refused the read.")));
+        return;
+      }
+      const lines = screenLines(answer.nodes);
+      finish(() => resolve({ lines, text: lines.join("\n") || "No accessible text is visible on the screen." }));
+    });
+    client.on("error", () => {
+      finish(() => reject(new Error("Enable SpokyBot app control in Settings → Accessibility, then try again.")));
+    });
+  });
+}

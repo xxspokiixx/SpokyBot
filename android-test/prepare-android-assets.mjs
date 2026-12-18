@@ -48,6 +48,30 @@ warnIfStale(distUi, "index.html", ["src", "index.html", "package.json"]);
 rmSync(omb, { recursive: true, force: true });
 mkdirSync(omb, { recursive: true });
 cpSync(distServer, join(omb, "server"), { recursive: true });
+// AssetManager.list() truncates large directories on device, so stale build chunks can push a
+// newly emitted chunk past the cut and the app silently keeps running the previous server.
+function pruneUnusedChunks(dir) {
+  const chunks = readdirSync(dir).filter((name) => /^chunk-[\w-]+\.js$/.test(name));
+  if (chunks.length <= 40) return;
+  const escape = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sources = readdirSync(dir).filter((name) => name.endsWith(".js") && !chunks.includes(name));
+  const texts = new Map(sources.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
+  const kept = new Set(chunks.filter((name) => [...texts.values()].some((text) => text.includes(name))));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const name of chunks) {
+      if (kept.has(name)) continue;
+      const pattern = new RegExp(escape(name), "g");
+      if ([...kept].some((other) => pattern.test(readFileSync(join(dir, other), "utf8")))) {
+        kept.add(name);
+        grew = true;
+      }
+    }
+  }
+  for (const name of chunks) if (!kept.has(name)) rmSync(join(dir, name), { force: true });
+}
+pruneUnusedChunks(join(omb, "server"));
 // Copy dist UI but exclude offline-rootfs build artifacts (they're huge and not needed on device)
   const EXCLUDE_DIRS = new Set(["offline-rootfs", "offline-rootfs-arm64"]);
   function copyDirFiltered(src, dest) {
@@ -212,6 +236,18 @@ if (existsSync(sshDir)) {
     console.error(`prepare: staged ${keyFiles.length} SSH key(s) for VPS connections`);
   }
 }
+
+// Kotlin cannot reliably list a directory with ~90 entries through AssetManager.list(), so ship
+// the exact file list and let extraction copy it instead of listing each folder.
+function manifestPaths(dir, prefix = "") {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => entry.isDirectory()
+      ? manifestPaths(join(dir, entry.name), `${prefix}${entry.name}/`)
+      : [`${prefix}${entry.name}`])
+    .filter((name) => name !== "MANIFEST.txt")
+    .sort();
+}
+writeFileSync(join(omb, "MANIFEST.txt"), `${manifestPaths(omb).join("\n")}\n`);
 
 // The bundle's own package.json carries the version the server reports, so it is
 // part of the stamp: a rebuild that changes only that file (a new build number)

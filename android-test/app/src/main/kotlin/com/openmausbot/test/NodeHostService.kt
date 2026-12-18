@@ -635,7 +635,8 @@ class NodeHostService : Service() {
         if (installedVersion == version) return null
         target.deleteRecursively()
         try {
-            copyAssetDir(assets, OMB_ASSET_DIR, target)
+            if (assets.list(OMB_ASSET_DIR)?.contains("MANIFEST.txt") == true) copyManifestAssets(assets, OMB_ASSET_DIR, target)
+            else copyAssetDir(assets, OMB_ASSET_DIR, target)
         } catch (e: IOException) {
             target.deleteRecursively()
             return "asset extraction failed: ${e.message}"
@@ -694,6 +695,18 @@ class NodeHostService : Service() {
             Log.w(TAG, "Fallback extraction also failed: ${e.message}")
         }
         return null
+    }
+
+    private fun copyManifestAssets(assets: android.content.res.AssetManager, from: String, to: File) {
+        val names = assets.open("$from/MANIFEST.txt").bufferedReader().use { it.readLines() }
+        for (name in names) {
+            if (name.isBlank()) continue
+            val target = File(to, name)
+            target.parentFile?.mkdirs()
+            assets.open("$from/$name").use { input ->
+                target.outputStream().use { input.copyTo(it) }
+            }
+        }
     }
 
     private fun copyAssetDir(assets: android.content.res.AssetManager, from: String, to: File) {

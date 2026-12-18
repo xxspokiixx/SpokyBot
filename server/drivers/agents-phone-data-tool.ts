@@ -1,34 +1,50 @@
-// Tools over the Android phone snapshot the WebView shell pushes. Reads never change the phone;
-// android_open_app only launches an installed app and queues the command for the page to execute.
+// Tools over the Android phone. Data reads never change anything; android_open_app only launches an
+// installed app, and phone_screen reads the live accessibility tree of whatever the person left open.
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 export const PHONE_DATA_TOOL = "phone_data";
 export const OPEN_APP_TOOL = "android_open_app";
-export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL]);
+export const SCREEN_TOOL = "phone_screen";
+export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL]);
 
 export const PHONE_DATA_TOOL_DEFINITIONS = [{
   name: PHONE_DATA_TOOL,
-  description: "Read the person's own Android phone data: recent calls, last SMS, contacts, calendar events, recent notifications and the list of installed apps. Only works in the SpokyBot Android app after the person granted access. Read-only: never calls, messages or changes anything. Use it for questions like how many times a contact called, unknown numbers in the last three days, the last SMS, tomorrow's events, which apps are installed, or what a Slack channel last notified. Counts and dates come from the snapshot, which may be up to five minutes old.",
+  description: "Read the person's own Android phone data: recent calls, last SMS, contacts, calendar events, recent notifications and the list of installed apps. Only works in the SpokyBot Android app after the person granted access. Read-only. Use it for questions like how many times a contact called, unknown numbers in the last three days, the last SMS, which apps are installed, or what a Slack channel last notified. Counts and dates come from a snapshot up to five minutes old. To read what is currently open on the phone screen — an app the person left open, a Slack channel, or a view such as Outlook Calendar › Home › Tomorrow — use phone_screen instead of this tool.",
   inputSchema: { type: "object", additionalProperties: false, properties: {} },
 }, {
   name: OPEN_APP_TOOL,
-  description: "Launch an installed app on the person's Android phone by its package name, for example com.Slack for Slack. Only works in the SpokyBot Android app. Use phone_data first to find the exact package name. This only opens the app; it does not read its private messages. To report what the app posted, read the recent notifications from phone_data after it opens.",
+  description: "Launch an installed app on the person's Android phone by its package name, for example com.Slack for Slack. Only works in the SpokyBot Android app. Use phone_data first to find the exact package name. This only opens the app; it does not read its private messages. To report what the app posted, read the screen with phone_screen or the recent notifications from phone_data after it opens.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: { package_name: { type: "string", minLength: 1, description: "Exact package name from phone_data." } },
     required: ["package_name"],
   },
+}, {
+  name: SCREEN_TOOL,
+  description: "Read the text currently visible on the person's Android phone screen through the granted accessibility service. Use this when the person asks you to review, check or look at what is open on their phone — for example 'revisa mi juntas de mañana' while Slack shows Outlook Calendar › Home › Tomorrow, or 'what does this channel say'. It returns the accessible labels in screen order, including meeting titles and times. Read-only: it does not tap, type or change anything. If the person asks for tomorrow's meetings from their own calendar rather than the open screen, use phone_data instead.",
+  inputSchema: { type: "object", additionalProperties: false, properties: {} },
 }] as const;
 
 export async function callPhoneDataTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   if (name === OPEN_APP_TOOL) return callOpenAppTool(args, context);
+  if (name === SCREEN_TOOL) return callScreenTool(context);
   const { ok, body } = await context.client.apiResponse("/api/internal/android-phone-data");
   if (!ok || !body || typeof body !== "object" || !("snapshot" in body) || !body.snapshot) {
     return { text: "No phone data is available yet. The person must open SpokyBot on the phone and grant access to calls, SMS, contacts and calendar.", isError: true };
   }
   return { text: JSON.stringify(body.snapshot) };
+}
+
+async function callScreenTool(context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/android-screen");
+  if (!ok || !body || typeof body !== "object") return { text: "The phone screen could not be read.", isError: true };
+  if ("error" in body && body.error) return { text: String(body.error), isError: true };
+  if (!("screen" in body) || !body.screen || typeof body.screen !== "object" || !("text" in body.screen)) {
+    return { text: "The phone screen could not be read.", isError: true };
+  }
+  return { text: String(body.screen.text) };
 }
 
 async function callOpenAppTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {

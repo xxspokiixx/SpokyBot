@@ -1,8 +1,16 @@
 // POST /api/internal/android-phone-data: the phone WebView pushes a read-only snapshot; GET reads it for the agents tool.
 import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceCommands, type PhoneSnapshot } from "../android-phone-data.ts";
+import { readAndroidScreen } from "../android-screen.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
+  if (path === "/api/internal/android-screen" && method === "GET") {
+    try {
+      return json(res, 200, { screen: await readAndroidScreen() });
+    } catch (error) {
+      return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   if (path === "/api/internal/android-commands") {
     if (method === "GET") return json(res, 200, { commands: takeDeviceCommands() });
     if (method === "POST") {
