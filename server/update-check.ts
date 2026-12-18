@@ -4,7 +4,7 @@ import { join, sep } from "node:path";
 
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest";
 export const SPOKY_RELEASE_URL = "https://api.github.com/repos/xxspokiixx/SpokyBot/releases/latest";
-const CACHE_MS = 60 * 60_000;
+const CACHE_MS = 5 * 60_000;
 
 /** "managed" is a hosted or Cloud server that is updated for its owner. */
 export type InstallKind = "desktop" | "managed" | "docker" | "podman" | "npm" | "git" | "unknown";
@@ -72,7 +72,7 @@ export interface UpdateCheck {
   restart?: boolean;
 }
 
-/** One cached GitHub lookup an hour, shared by every caller. */
+/** One cached GitHub lookup every five minutes, so re-entering the app sees a new release quickly. */
 export function createUpdateChecker(options: {
   current: string;
   install: InstallKind;

@@ -71,15 +71,15 @@ describe("server update check", () => {
     expect(fetch).toHaveBeenCalledWith(SPOKY_RELEASE_URL, expect.anything());
   });
 
-  it("says up to date, and asks GitHub at most once an hour", async () => {
+  it("says up to date, and asks GitHub at most once every five minutes", async () => {
     let now = 0;
     const fetch = vi.fn(async () => release("v0.1.92"));
     const check = createUpdateChecker({ current: "0.1.92", install: "npm", fetch, now: () => now });
     expect(await check()).toMatchObject({ available: false, latest: "0.1.92", command: "npm install -g openmausbot@latest", restart: true });
-    now = 59 * 60_000;
+    now = 4 * 60_000;
     await check();
     expect(fetch).toHaveBeenCalledTimes(1);
-    now = 61 * 60_000;
+    now = 6 * 60_000;
     await check();
     expect(fetch).toHaveBeenCalledTimes(2);
   });
