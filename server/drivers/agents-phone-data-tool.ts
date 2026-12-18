@@ -41,6 +41,7 @@ export const PHONE_DATA_TOOL_DEFINITIONS = [{
       x: { type: "number" }, y: { type: "number" },
       key: { type: "string", description: "back, home, recent, enter, up, down, left, right." },
       direction: { type: "string", description: "up, down, left, right for swipe." },
+      virtual: { type: "boolean", description: "Send this action to the agent's background display instead of the main screen. Supports tap, press and swipe with coordinates from phone_screen." },
     },
     required: ["action"],
   },
@@ -89,7 +90,12 @@ export async function callPhoneDataTool(name: string, args: Json, context: ToolC
 }
 
 async function callScreenTool(context: ToolCallContext): Promise<ToolCallResult> {
-  const { ok, body } = await context.client.apiResponse("/api/internal/android-screen");
+  const snapshot = await context.client.apiResponse("/api/internal/android-phone-data");
+  const virtualId = snapshot.ok && snapshot.body && typeof snapshot.body === "object" && "snapshot" in snapshot.body
+    ? (snapshot.body.snapshot as { virtualDisplayId?: number } | null)?.virtualDisplayId
+    : undefined;
+  const suffix = typeof virtualId === "number" && virtualId > 0 ? `?displayId=${virtualId}` : "";
+  const { ok, body } = await context.client.apiResponse("/api/internal/android-screen" + suffix);
   if (!ok || !body || typeof body !== "object") return { text: "The phone screen could not be read.", isError: true };
   if ("error" in body && body.error) return { text: String(body.error), isError: true };
   if (!("screen" in body) || !body.screen || typeof body.screen !== "object" || !("text" in body.screen)) {
@@ -125,6 +131,20 @@ async function callBatchTool(args: Json, context: ToolCallContext): Promise<Tool
 
 async function callActionTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const fields = typeof args === "object" && args ? args : {};
+  if ("virtual" in fields && fields.virtual === true) {
+    const action = "action" in fields ? fields.action : undefined;
+    const input: Record<string, unknown> = {};
+    if (action === "tap" && "x" in fields && "y" in fields) Object.assign(input, { action: "tap", x: fields.x, y: fields.y });
+    else if (action === "press" && "key" in fields) Object.assign(input, { action: "key", key: fields.key });
+    else if (action === "swipe" && "x" in fields && "y" in fields && "x2" in fields && "y2" in fields) Object.assign(input, { action: "swipe", x: fields.x, y: fields.y, x2: fields.x2, y2: fields.y2 });
+    else return { text: "On the background display use tap, press or swipe with coordinates from phone_screen.", isError: true };
+    const queued = await context.client.apiResponse("/api/internal/android-commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "input", fields: input }),
+    });
+    return queued.ok ? { text: "Sent to the background display. Read the screen again to see the result." } : { text: "Could not send that input.", isError: true };
+  }
   const { ok, body } = await context.client.apiResponse("/api/internal/android-action", {
     method: "POST",
     headers: { "content-type": "application/json" },

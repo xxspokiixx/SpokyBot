@@ -10,6 +10,7 @@ export interface PhoneSnapshot {
   events?: Array<{ title?: string; start: string; end?: string; allDay?: boolean }>;
   notifications?: Array<{ app?: string; title?: string; channel?: string; text?: string; at: number }>;
   apps?: Array<{ name?: string; package?: string }>;
+  virtualDisplayId?: number;
 }
 
 const MAX_AGE_MS = 5 * 60_000;
@@ -25,8 +26,9 @@ export function getPhoneSnapshot(): PhoneSnapshot | null {
 }
 
 export interface DeviceCommand {
-  kind: "open_app" | "wake";
+  kind: "open_app" | "wake" | "input";
   packageName?: string;
+  fields?: Record<string, unknown>;
 }
 
 let commands: DeviceCommand[] = [];

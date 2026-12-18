@@ -372,6 +372,41 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun pairDeviceJson(code: String): String = try {
+                    AdbPairing(this@MainActivity).pair(code)
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                @android.webkit.JavascriptInterface
+                fun backgroundDisplayIdJson(): String {
+                    val id = runCatching {
+                        Regex("\"displayId\":(\\d+)").find(File("/data/local/tmp/omb-agent.json").readText())?.groupValues?.get(1)?.toIntOrNull()
+                    }.getOrNull()
+                    return org.json.JSONObject().put("displayId", id ?: -1).toString()
+                }
+
+                @android.webkit.JavascriptInterface
+                fun backgroundInputJson(json: String): String {
+                    return try {
+                        val fields = org.json.JSONObject(json)
+                        val display = org.json.JSONObject(backgroundDisplayIdJson()).optInt("displayId", -1)
+                        if (display <= 0) return "{\"error\":\"No agent display\"}"
+                        val action = fields.optString("action")
+                        val command = when (action) {
+                            "tap" -> "input -d $display tap ${fields.optInt("x")} ${fields.optInt("y")}"
+                            "swipe" -> "input -d $display swipe ${fields.optInt("x")} ${fields.optInt("y")} ${fields.optInt("x2")} ${fields.optInt("y2")} 300"
+                            "key" -> "input -d $display keyevent ${fields.optString("key")}"
+                            else -> return "{\"error\":\"Unknown input action\"}"
+                        }
+                        AdbClient(this@MainActivity).shell("127.0.0.1", 5555, command, 8_000, false)
+                        "{\"ok\":true}"
+                    } catch (e: Exception) {
+                        org.json.JSONObject().put("error", e.toString()).toString()
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
                 fun backgroundWake(): String = try {
                     AdbClient(this@MainActivity).shell("127.0.0.1", 5555, "input keyevent 224", 8_000, false)
                     "{\"ok\":true}"

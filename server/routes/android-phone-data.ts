@@ -3,10 +3,12 @@ import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceComma
 import { androidActionAllowed, readAndroidScreen, runAndroidBatch, sendAndroidAction, type PhoneStep } from "../android-screen.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
+export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, url, path, method, json, readBody }) => {
   if (path === "/api/internal/android-screen" && method === "GET") {
     try {
-      return json(res, 200, { screen: await readAndroidScreen() });
+      const raw = new URL(url).searchParams.get("displayId");
+      const displayId = raw ? Number(raw) : undefined;
+      return json(res, 200, { screen: await readAndroidScreen(displayId && displayId > 0 ? { displayId } : {}) });
     } catch (error) {
       return json(res, 200, { error: error instanceof Error ? error.message : String(error) });
     }
@@ -56,6 +58,18 @@ export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, met
       const packageName = "packageName" in body ? body.packageName : undefined;
       if (kind === "wake") {
         queueDeviceCommand({ kind: "wake" });
+        return json(res, 200, { ok: true });
+      }
+      if (kind === "input") {
+        const fields = "fields" in body && body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)
+          ? body.fields as Record<string, unknown> : {};
+        const action = fields.action;
+        const valid = action === "key" ? typeof fields.key === "string" && /^[a-zA-Z_0-9]+$/.test(fields.key)
+          : action === "tap" ? typeof fields.x === "number" && typeof fields.y === "number"
+            : action === "swipe" ? ["x", "y", "x2", "y2"].every((key) => typeof fields[key] === "number")
+              : false;
+        if (!valid) return json(res, 400, { error: "invalid input action" });
+        queueDeviceCommand({ kind: "input", fields });
         return json(res, 200, { ok: true });
       }
       if (kind !== "open_app" || typeof packageName !== "string" || !/^[A-Za-z0-9_.]+$/.test(packageName)) {

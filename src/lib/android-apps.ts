@@ -29,10 +29,11 @@ export async function pollAndroidCommands(): Promise<void> {
   try {
     const response = await fetch("/api/internal/android-commands");
     if (!response.ok) return;
-    const body = await response.json() as { commands?: Array<{ kind?: string; packageName?: string }> };
+    const body = await response.json() as { commands?: Array<{ kind?: string; packageName?: string; fields?: Record<string, unknown> }> };
     for (const command of body.commands ?? []) {
       if (command.kind === "open_app" && command.packageName) openAndroidApp(command.packageName);
       if (command.kind === "wake") bridge?.backgroundWake?.();
+      if (command.kind === "input") bridge?.backgroundInputJson?.(JSON.stringify(command.fields ?? {}));
     }
   } catch {
     // The harness may be restarting; the next poll retries.

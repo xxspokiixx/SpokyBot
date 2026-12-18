@@ -115,7 +115,7 @@ class DeviceAppsService : AccessibilityService() {
     private fun handle(command: JSONObject): JSONObject {
         return when (command.optString("action")) {
             "status" -> JSONObject().put("ok", true).put("available", true).put("service", "connected")
-            "screen" -> screen()
+            "screen" -> screen(command.optInt("displayId", -1))
             "screenshot" -> screenshot()
             "apps" -> apps(command.optString("query"))
             "open" -> open(command.getString("name"))
@@ -142,10 +142,10 @@ class DeviceAppsService : AccessibilityService() {
 
     private fun rootNode(): AccessibilityNodeInfo? = rootInActiveWindow
 
-    private fun collectNodes(root: AccessibilityNodeInfo, cap: Int): List<JSONObject> {
+    private fun collectNodes(roots: Collection<AccessibilityNodeInfo>, cap: Int): List<JSONObject> {
         val nodes = mutableListOf<JSONObject>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
+        queue.addAll(roots)
         while (queue.isNotEmpty() && nodes.size < cap) {
             val node = queue.removeFirst()
             val rect = Rect()
@@ -170,9 +170,14 @@ class DeviceAppsService : AccessibilityService() {
         return nodes
     }
 
-    private fun screen(): JSONObject {
-        val root = rootNode() ?: return error("No active window is available to read")
-        return JSONObject().put("ok", true).put("nodes", JSONArray(collectNodes(root, 250)))
+    private fun screen(displayId: Int = -1): JSONObject {
+        val roots = if (displayId > 0 && android.os.Build.VERSION.SDK_INT >= 30) {
+            (getWindowsOnAllDisplays().get(displayId) ?: emptyList()).mapNotNull { it.root }
+        } else {
+            listOfNotNull(rootNode())
+        }
+        if (roots.isEmpty()) return error("No active window is available on that display")
+        return JSONObject().put("ok", true).put("nodes", JSONArray(collectNodes(roots, 250)))
     }
 
     /** Accessibility's own capture: no MediaProjection consent, no extra permission, no persistent screen sharing. */

@@ -12,6 +12,13 @@ export async function pushPhoneData(): Promise<void> {
     return;
   }
   data.apps = installedAndroidApps();
+  const display = bridge.backgroundDisplayIdJson?.();
+  if (display) {
+    try {
+      const parsed = JSON.parse(display) as { displayId?: number };
+      if (typeof parsed.displayId === "number" && parsed.displayId > 0) data.virtualDisplayId = parsed.displayId;
+    } catch {}
+  }
   try {
     await fetch("/api/internal/android-phone-data", {
       method: "POST",

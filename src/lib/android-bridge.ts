@@ -19,6 +19,9 @@ export interface AndroidBridge {
   backgroundShellJson?(): string;
   backgroundLaunchJson?(packageName: string): string;
   backgroundWake?(): string;
+  backgroundDisplayIdJson?(): string;
+  backgroundInputJson?(json: string): string;
+  pairDeviceJson?(code: string): string;
   installedAppsJson?(): string;
   openApp?(packageName: string): void;
   backupData?(): void;

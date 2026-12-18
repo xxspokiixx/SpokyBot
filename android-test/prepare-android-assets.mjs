@@ -47,6 +47,7 @@ warnIfStale(distUi, "index.html", ["src", "index.html", "package.json"]);
 
 rmSync(omb, { recursive: true, force: true });
 mkdirSync(omb, { recursive: true });
+copyFileSync(join(ROOT, "android-test", "adb-host.p12"), join(omb, "adb-host.p12"));
 cpSync(distServer, join(omb, "server"), { recursive: true });
 // AssetManager.list() truncates large directories on device, so stale build chunks can push a
 // newly emitted chunk past the cut and the app silently keeps running the previous server.

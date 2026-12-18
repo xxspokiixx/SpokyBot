@@ -14,6 +14,7 @@ interface ServiceAnswer {
 }
 
 interface Options {
+  displayId?: number;
   port?: number;
   token?: string;
   connectFn?: (port: number, host: string, onConnect: () => void) => Socket;
@@ -89,7 +90,9 @@ export function screenIsLocked(nodes: ServiceAnswer["nodes"]): boolean {
 }
 
 export async function readAndroidScreen(options: Options = {}): Promise<AndroidScreen> {
-  const answer = await askService({ action: "screen" }, options);
+  const answer = await askService(options.displayId && options.displayId > 0
+    ? { action: "screen", displayId: options.displayId }
+    : { action: "screen" }, options);
   if (screenIsLocked(answer.nodes)) {
     throw new Error("The phone is locked or its screen is off. Unlock it and leave the app open, then try again. Notifications still work while locked.");
   }

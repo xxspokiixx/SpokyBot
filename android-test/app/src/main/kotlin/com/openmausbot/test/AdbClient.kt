@@ -119,7 +119,7 @@ class AdbClient(private val context: Context) {
     }
 
     /** adbd wants the old mincrypt struct, not an SPKI: len, -n^-1 mod 2^32, n[], rr[], exponent. */
-    private fun publicKeyBlob(): ByteArray {
+    fun publicKeyPem(): String {
         val n = (certificate.publicKey as java.security.interfaces.RSAPublicKey).modulus
         val words = (n.bitLength() + 31) / 32
         val two32 = java.math.BigInteger.ONE.shiftLeft(32)
@@ -132,8 +132,10 @@ class AdbClient(private val context: Context) {
         for (i in 0 until words) buffer.putInt(n.shiftRight(32 * i).and(mask).toInt())
         for (i in 0 until words) buffer.putInt(rr.shiftRight(32 * i).and(mask).toInt())
         buffer.putInt(65537)
-        return (android.util.Base64.encodeToString(buffer.array(), android.util.Base64.NO_WRAP) + "\u0000").toByteArray()
+        return android.util.Base64.encodeToString(buffer.array(), android.util.Base64.NO_WRAP)
     }
+
+    private fun publicKeyBlob(): ByteArray = (publicKeyPem() + "\u0000").toByteArray()
 
     private fun write(out: OutputStream, command: Int, arg0: Int, arg1: Int, payload: ByteArray) {
         val crc = CRC32().apply { update(payload) }.value.toInt()
