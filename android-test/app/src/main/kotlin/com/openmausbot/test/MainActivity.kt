@@ -88,6 +88,7 @@ class MainActivity : Activity() {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                 if (id != updateDownloadId) return
                 val downloaded = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id) ?: return
+                if (signaturesDiffer(downloaded, id)) return
                 val install = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                     setDataAndType(downloaded, "application/vnd.android.package-archive")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -152,6 +153,8 @@ class MainActivity : Activity() {
     private var sawPaired = false
     private var updateDownloadId = -1L
     private var updateInstalling = false
+    private var mismatchCheckedFor = -1L
+    private var mismatchResult = false
     private var updateReceiver: BroadcastReceiver? = null
 
     private fun render(status: NodeState.Status) {
@@ -325,7 +328,13 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
-                fun downloadStatusJson(): String {
+                fun downloadStatusJson(): String = try {
+                    downloadStatus()
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("state", "failed").put("error", e.toString()).toString()
+                }
+
+                private fun downloadStatus(): String {
                     if (updateInstalling) return org.json.JSONObject().put("state", "installing").toString()
                     if (updateDownloadId < 0L) return org.json.JSONObject().put("state", "idle").toString()
                     val cursor = getSystemService(DownloadManager::class.java)
@@ -333,18 +342,31 @@ class MainActivity : Activity() {
                     cursor.use {
                         if (!it.moveToNext()) return org.json.JSONObject().put("state", "idle").toString()
                         val status = it.getInt(it.getColumnIndex(DownloadManager.COLUMN_STATUS))
-                        val total = it.getLong(it.getColumnIndex("total_bytes")).coerceAtLeast(1L)
-                        val done = it.getLong(it.getColumnIndex("bytes_downloaded_so_far"))
+                        val total = it.getLong(it.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)).coerceAtLeast(1L)
+                        val done = it.getLong(it.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                         val state = when (status) {
                             DownloadManager.STATUS_SUCCESSFUL -> "downloaded"
                             DownloadManager.STATUS_FAILED -> "failed"
                             DownloadManager.STATUS_PAUSED -> "paused"
                             else -> "downloading"
                         }
-                        return org.json.JSONObject()
+                        val result = org.json.JSONObject()
                             .put("state", state)
                             .put("percent", (done * 100 / total).toInt().coerceIn(0, 100))
-                            .toString()
+                        if (state == "downloaded") {
+                            val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(updateDownloadId)
+                            if (uri != null) result.put("mismatch", signaturesDiffer(uri, updateDownloadId))
+                        }
+                        return result.toString()
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun uninstallApp() {
+                    runOnUiThread {
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:$packageName")))
+                        }
                     }
                 }
 
@@ -955,6 +977,30 @@ class MainActivity : Activity() {
             }
         }
         return out
+    }
+
+    /** An APK signed by another key can never replace this install; Android rejects it before the UI sees a reason. */
+    private fun signaturesDiffer(apkUri: Uri, id: Long): Boolean {
+        if (mismatchCheckedFor == id) return mismatchResult
+        mismatchCheckedFor = id
+        mismatchResult = try {
+            val staged = File(cacheDir, "update-signature.apk")
+            contentResolver.openInputStream(apkUri)?.use { input ->
+                FileOutputStream(staged).use { input.copyTo(it) }
+            } ?: return false
+            try {
+                val downloaded = packageManager.getPackageArchiveInfo(staged.absolutePath, PackageManager.GET_SIGNATURES)
+                val installed = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                val a = downloaded?.signatures?.firstOrNull()?.toByteArray()
+                val b = installed.signatures?.firstOrNull()?.toByteArray()
+                a != null && b != null && !a.contentEquals(b)
+            } finally {
+                staged.delete()
+            }
+        } catch (e: Exception) {
+            false
+        }
+        return mismatchResult
     }
 
     private fun backupRoots(): List<File> = listOf(

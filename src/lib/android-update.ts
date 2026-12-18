@@ -3,6 +3,7 @@ import { androidBridge } from "./android-bridge";
 export interface AndroidUpdateStatus {
   state: "idle" | "downloading" | "paused" | "downloaded" | "installing" | "failed";
   percent?: number;
+  mismatch?: boolean;
 }
 
 export const ANDROID_UPDATE_EVENT = "omb:android-update";

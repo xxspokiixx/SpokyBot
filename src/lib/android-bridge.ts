@@ -15,6 +15,7 @@ export interface AndroidBridge {
   /** Download a release APK and install it when the download finishes. */
   installUpdate?(url: string, filename: string): void;
   downloadStatusJson?(): string;
+  uninstallApp?(): void;
   backupData?(): void;
   restoreData?(): void;
   phoneDataJson?(): string;
