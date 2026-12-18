@@ -8,7 +8,8 @@ export const OPEN_APP_TOOL = "android_open_app";
 export const SCREEN_TOOL = "phone_screen";
 export const ACTION_TOOL = "phone_action";
 export const BATCH_TOOL = "phone_batch";
-export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL, ACTION_TOOL, BATCH_TOOL]);
+export const WAKE_TOOL = "phone_wake";
+export const PHONE_DATA_TOOL_NAMES = new Set([PHONE_DATA_TOOL, OPEN_APP_TOOL, SCREEN_TOOL, ACTION_TOOL, BATCH_TOOL, WAKE_TOOL]);
 
 export const PHONE_DATA_TOOL_DEFINITIONS = [{
   name: PHONE_DATA_TOOL,
@@ -68,9 +69,14 @@ export const PHONE_DATA_TOOL_DEFINITIONS = [{
     },
     required: ["steps"],
   },
+}, {
+  name: WAKE_TOOL,
+  description: "Wake the person's Android screen when phone_screen says it is locked or off. This only turns the display on; it cannot bypass a PIN, pattern or biometrics. If the screen stays locked after waking, ask the person to unlock it, or answer from phone_data notifications.",
+  inputSchema: { type: "object", additionalProperties: false, properties: {} },
 }] as const;
 
 export async function callPhoneDataTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  if (name === WAKE_TOOL) return callWakeTool(context);
   if (name === OPEN_APP_TOOL) return callOpenAppTool(args, context);
   if (name === SCREEN_TOOL) return callScreenTool(context);
   if (name === ACTION_TOOL) return callActionTool(args, context);
@@ -90,6 +96,17 @@ async function callScreenTool(context: ToolCallContext): Promise<ToolCallResult>
     return { text: "The phone screen could not be read.", isError: true };
   }
   return { text: String(body.screen.text) };
+}
+
+async function callWakeTool(context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/android-commands", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "wake" }),
+  });
+  return ok && body && typeof body === "object"
+    ? { text: "Waking the phone screen. Read the screen again to see whether the person needs to unlock it." }
+    : { text: "Could not wake the phone.", isError: true };
 }
 
 async function callBatchTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {

@@ -22,5 +22,7 @@ describe("the Android phone snapshot", () => {
     queueDeviceCommand({ kind: "open_app", packageName: "com.Slack" });
     expect(takeDeviceCommands()).toEqual([{ kind: "open_app", packageName: "com.Slack" }]);
     expect(takeDeviceCommands()).toEqual([]);
+    queueDeviceCommand({ kind: "wake" });
+    expect(takeDeviceCommands()).toEqual([{ kind: "wake" }]);
   });
 });

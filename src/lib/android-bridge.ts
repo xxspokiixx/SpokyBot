@@ -18,6 +18,7 @@ export interface AndroidBridge {
   uninstallApp?(): void;
   backgroundShellJson?(): string;
   backgroundLaunchJson?(packageName: string): string;
+  backgroundWake?(): string;
   installedAppsJson?(): string;
   openApp?(packageName: string): void;
   backupData?(): void;

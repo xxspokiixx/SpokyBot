@@ -372,6 +372,14 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun backgroundWake(): String = try {
+                    AdbClient(this@MainActivity).shell("127.0.0.1", 5555, "input keyevent 224", 8_000, false)
+                    "{\"ok\":true}"
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                @android.webkit.JavascriptInterface
                 fun backgroundLaunchJson(packageName: String): String = try {
                     BackgroundDisplay(this@MainActivity).launch(packageName)
                 } catch (e: Exception) {

@@ -25,8 +25,8 @@ export function getPhoneSnapshot(): PhoneSnapshot | null {
 }
 
 export interface DeviceCommand {
-  kind: "open_app";
-  packageName: string;
+  kind: "open_app" | "wake";
+  packageName?: string;
 }
 
 let commands: DeviceCommand[] = [];

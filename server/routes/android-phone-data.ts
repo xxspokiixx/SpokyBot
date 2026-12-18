@@ -54,8 +54,12 @@ export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, met
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be an object" });
       const kind = "kind" in body ? body.kind : undefined;
       const packageName = "packageName" in body ? body.packageName : undefined;
+      if (kind === "wake") {
+        queueDeviceCommand({ kind: "wake" });
+        return json(res, 200, { ok: true });
+      }
       if (kind !== "open_app" || typeof packageName !== "string" || !/^[A-Za-z0-9_.]+$/.test(packageName)) {
-        return json(res, 400, { error: "expected an open_app command with a package name" });
+        return json(res, 400, { error: "expected an open_app command with a package name or a wake command" });
       }
       queueDeviceCommand({ kind, packageName });
       return json(res, 200, { ok: true });

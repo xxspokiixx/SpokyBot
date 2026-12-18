@@ -24,13 +24,15 @@ export function openAndroidApp(packageName: string): boolean {
 
 /** Commands queued by a bot tool are delivered here; the bridge is only callable from the page. */
 export async function pollAndroidCommands(): Promise<void> {
-  if (!androidBridge()?.openApp) return;
+  const bridge = androidBridge();
+  if (!bridge?.openApp && !bridge?.backgroundWake) return;
   try {
     const response = await fetch("/api/internal/android-commands");
     if (!response.ok) return;
     const body = await response.json() as { commands?: Array<{ kind?: string; packageName?: string }> };
     for (const command of body.commands ?? []) {
       if (command.kind === "open_app" && command.packageName) openAndroidApp(command.packageName);
+      if (command.kind === "wake") bridge?.backgroundWake?.();
     }
   } catch {
     // The harness may be restarting; the next poll retries.
