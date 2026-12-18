@@ -1,0 +1,34 @@
+# Android background virtual display for unattended app tasks
+Branch: main | Delivery: work units | Runner: focused vitest, typecheck, adb on phone 323950177621
+
+## Specs
+
+S1 (verbatim user request): "autorizo agregarlo, pero pregunta rapida, lo implementaras desde cero? usando solo de referencia lo del repo de MIKA, nuestros accesos, datos, todo en nuestro lado , nada de telemetria cierto?"
+
+S2 (verbatim user request): "en el escenario que esto sea una rutina, y el telefono este bloqueado , podra aun asi correr?"
+
+S3 (verbatim user request): "para que sea menos 'invasivo' se puede hacer todo esto con la ventana de slack con un resize de app ? cual es el minimo de tamano que podemos usar para que no se rompa?"
+
+S4 (acceptance): implement from scratch in our Kotlin/harness, Mika used only as a design reference (Apache-2.0, no copied code). No new telemetry, no new external destination. Screen text stays on device/harness except the already-configured model provider needed to answer. Phone 323950177621 (NX733J, Android 16) with wireless debugging paired once.
+
+S5 (acceptance): app tasks run on a separate virtual display so the person keeps using the main screen; the helper forces fullscreen windowing mode on that display (a small/freeform window breaks accessibility coordinates, per Mika's finding). No published minimum window size: small windows are not supported.
+
+S6 (assumption): the on-device helper needs an ADB client (pairing + TLS) written in Kotlin or a shipped native binary; this device has no local `adb` executable and `adb_wifi_enabled=0`. `feature:android.software.activities_on_secondary_displays` is present.
+
+## Tasks
+
+- T1 — S4,S6 — feasibility spike: launch a shell helper via the development adb, create a virtual display, launch an app into it; status: done — shell helper (uid 2000) created display 272 and Slack launched into it; reading that display from our AccessibilityService is still open; commit: none.
+- T2 — S4,S6 — in-app wireless debugging pairing and helper lifecycle; status: pending; commit: none.
+- T3 — S5 — virtual display creation, fullscreen windowing, app launch into it, teardown; status: pending; commit: none.
+- T4 — S2 — locked-screen handling with shell authorization; status: pending; commit: none.
+- T5 — S1-S6 — focused tests, typecheck, on-device verification; status: pending; commit: none.
+
+## Log
+
+L1 (2026-12-18): "autorizo agregarlo, pero pregunta rapida, lo implementaras desde cero? usando solo de referencia lo del repo de MIKA, nuestros accesos, datos, todo en nuestro lado , nada de telemetria cierto?"
+
+L2: Mika's `ShellDisplayOps.createVirtualDisplay` uses a shell helper started over wireless debugging; it sets `WINDOWING_MODE_FULLSCREEN` on the virtual display because a freeform window shrinks apps and breaks accessibility coordinates. Its small "live view" is Mika's own capsule UI, not the app window. Locked-screen operation needs the shell helper plus a wake/unlock authorization; without shell, the accessibility tree exposes only keyguard nodes. Confirmed on our device: no local adb binary, `adb_wifi_enabled=0`, and `feature:android.software.activities_on_secondary_displays` present.
+
+L3: Answered the user: implementation from scratch, Mika as design reference only, no new telemetry; the model provider already configured for the bot and GitHub update checks are the only existing external calls. Starting with T1 before committing to the in-app ADB client.
+
+L4 (T1): A tiny Java helper compiled with javac + d8 and run with `CLASSPATH=... app_process /system/bin VdispHelper` worked as uid 2000. `ActivityThread.systemMain()` needs `Looper.prepare()` first; `DisplayManager.createVirtualDisplay()` then failed with "packageName must match the calling uid" until the Context came from `createPackageContext("com.android.shell", 0)`. With that, the helper created virtual display 272 (720x1280, engine "omb-agent"), `wm set-display-windowing-mode -d 272 1` succeeded, and `am start --display 272 -n com.Slack/slack.app.ui.MainActivity` launched Slack there. Our `GET /api/internal/android-screen` still returned the main screen (notification shade), so T3 must enumerate accessibility windows by display id. With the simple flags the virtual display also took focus from the main screen; T3 needs Mika's STEAL_TOP_FOCUS_DISABLED-style flag. Helper and dex files were removed from the device after the probe.
