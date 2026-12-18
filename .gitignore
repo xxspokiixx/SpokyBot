@@ -33,6 +33,7 @@ cloudflare/control-plane/worker-configuration.d.ts
 *.jks
 *.keystore
 *.p12
+!android-test/app/src/main/assets/omb/adb-host.p12
 # The Android test shell's debug key is public on purpose: CI and local builds must share one
 # signature so an installed APK can be updated. It is not store release material.
 !android-test/app/debug.keystore

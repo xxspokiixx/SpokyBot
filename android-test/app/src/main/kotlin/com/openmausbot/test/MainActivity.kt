@@ -364,6 +364,21 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun backgroundShellJson(): String = try {
+                    BackgroundDisplay(this@MainActivity).start()
+                } catch (e: Exception) {
+                    val detail = generateSequence<Throwable>(e) { it.cause }.map { it.toString() }.take(5).joinToString(" <- ")
+                    org.json.JSONObject().put("error", detail).toString()
+                }
+
+                @android.webkit.JavascriptInterface
+                fun backgroundLaunchJson(packageName: String): String = try {
+                    BackgroundDisplay(this@MainActivity).launch(packageName)
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                @android.webkit.JavascriptInterface
                 fun installedAppsJson(): String {
                     val pm = packageManager
                     val out = org.json.JSONArray()
