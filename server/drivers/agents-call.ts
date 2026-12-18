@@ -220,7 +220,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (PERSON_TOOL_NAMES.has(name)) return callPersonTool(name, args, context);
-  if (PHONE_DATA_TOOL_NAMES.has(name)) return callPhoneDataTool(context);
+  if (PHONE_DATA_TOOL_NAMES.has(name)) return callPhoneDataTool(name, args, context);
   if (DEVS_TOOL_NAMES.has(name)) return callDevsTool(name, args, context);
   if (TRIGGER_TOOL_NAMES.has(name)) return callTriggerTool(name, args, context);
   if (WAIT_TOOL_NAMES.has(name)) return callWaitTool(name, args, context);

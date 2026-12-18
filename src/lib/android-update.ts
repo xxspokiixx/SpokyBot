@@ -4,6 +4,8 @@ export interface AndroidUpdateStatus {
   state: "idle" | "downloading" | "paused" | "downloaded" | "installing" | "failed";
   percent?: number;
   mismatch?: boolean;
+  bytes?: number;
+  total?: number;
 }
 
 export const ANDROID_UPDATE_EVENT = "omb:android-update";

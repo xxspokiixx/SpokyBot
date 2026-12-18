@@ -13,13 +13,17 @@ class PhoneNotificationsService : NotificationListenerService() {
         val extras = notification.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        if (title.isBlank() && text.isBlank()) return
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val channel = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()).orEmpty()
+        if (title.isBlank() && text.isBlank() && bigText.isBlank()) return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val items = JSONArray(prefs.getString(KEY, "[]") ?: "[]")
         val row = JSONObject()
             .put("app", notification.packageName ?: "")
             .put("title", title)
-            .put("text", text)
+            .put("channel", channel)
+            .put("text", if (bigText.isNotBlank()) bigText else text)
             .put("at", notification.postTime)
         for (index in items.length() - 1 downTo 0) {
             val older = items.optJSONObject(index) ?: continue

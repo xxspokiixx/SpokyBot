@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getPhoneSnapshot, setPhoneSnapshot } from "./android-phone-data.ts";
+import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceCommands } from "./android-phone-data.ts";
 
 describe("the Android phone snapshot", () => {
   it("keeps only the latest authorized snapshot in memory", () => {
@@ -15,5 +15,12 @@ describe("the Android phone snapshot", () => {
   it("expires a stale snapshot", () => {
     setPhoneSnapshot({ at: Date.now() - 6 * 60_000, granted: [] });
     expect(getPhoneSnapshot()).toBeNull();
+  });
+
+  it("delivers a queued command once", () => {
+    takeDeviceCommands();
+    queueDeviceCommand({ kind: "open_app", packageName: "com.Slack" });
+    expect(takeDeviceCommands()).toEqual([{ kind: "open_app", packageName: "com.Slack" }]);
+    expect(takeDeviceCommands()).toEqual([]);
   });
 });

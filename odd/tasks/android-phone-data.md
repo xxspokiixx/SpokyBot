@@ -7,6 +7,8 @@ S1 (verbatim user request): "si , la intencion es que se le pueda pedir acciones
 S2 (assumption): the bot cannot call the WebView bridge directly. The WebView pushes a read-only snapshot of authorized phone data to the harness over loopback on load/resume and periodically; MCP tools read the latest snapshot in memory. No data is persisted to disk or logged.
 S3 (acceptance): on Android 16 / NX733J, after granting READ_CALL_LOG, READ_SMS, READ_CONTACTS, READ_CALENDAR and enabling the notification listener, a bot turn can answer call counts, unknown-number counts in the last 3 days, last SMS and tomorrow's calendar events from real device data.
 S4 (non-goal): Wireless Debug / shell-tier access stays out.
+S5 (verbatim user request): "podemos tener acceso a apps instaladas? por ejemplo quiero pedirle al bot que abra la app de slack y revise un canal"
+S6 (verbatim user request): "Que se vea lo que lleva descargado."
 
 ## Tasks
 
@@ -14,6 +16,7 @@ S4 (non-goal): Wireless Debug / shell-tier access stays out.
 - T2 — S2 — inline — WebView snapshot pusher and harness endpoint/store; status: done — auto-push on load/resume/30 s, in-memory TTL 5 min; commit: none.
 - T3 — S2,S3 — inline — MCP tools for the bot reading the snapshot; status: done — `agents_phone_data`; commit: none.
 - T4 — S1-S4 — focused tests, typecheck, on-device verification; status: done — 93 tests green, real call/SMS/calendar answers; commit: none.
+- T5 — S5,S6 — installed-app list, `agents_android_open_app` tool with a queued command channel, notification `channel` field, and MB download progress; status: done — 94 tests green, on-device bot turn and progress verified; commit: none.
 
 ## Log
 
@@ -26,3 +29,7 @@ L3: Implemented `PhoneNotificationsService` (notification mirror into app-privat
 L4: Harness side: `server/android-phone-data.ts` keeps one in-memory snapshot with a five-minute TTL; `POST /api/internal/android-phone-data` receives it from the WebView, `GET` serves it to the `agents_phone_data` tool added to the agents catalog and dispatch. Nothing is persisted or logged. Profile menu gained a "Phone access" row on Android that requests permissions and opens notification-listener settings.
 
 L5: On-device proof after granting READ_CALL_LOG/READ_SMS/READ_CONTACTS/READ_CALENDAR and enabling the listener: snapshot had 200 calls, 30 SMS, 215 contacts, 5 events; a bot turn using `agents_phone_data` answered "1 incoming call in the last 3 days" from real CallLog data, and a second turn gave the last SMS and tomorrow's three calendar events.
+
+L6 (2026-12-18, tablet `R52RC08JS2E`): Added `QUERY_ALL_PACKAGES`, Kotlin `installedAppsJson` (90 non-system apps on the tablet) and `openApp(package)` guarded by a package-name regex. The WebView includes `apps` in the snapshot and polls `GET /api/internal/android-commands` every 5 s; `POST` queues commands, and `GET` takes them as the acknowledgement. New `agents_android_open_app` tool validates the package against the latest snapshot before queueing, so it cannot launch an arbitrary name. Verified with a real bot turn: `agents_android_open_app` returned ok=true, the bot replied "Listo, abrí Telegram", and Telegram became the top resumed activity after being force-stopped. No direct reading of Slack private data: for a channel, the bot reads the notification mirror, now extended with `channel` from `EXTRA_CONVERSATION_TITLE`/`EXTRA_SUB_TEXT` and `bigText`; a notification posted through `cmd notification` was captured into the snapshot. Notification listener had to be re-enabled after the clean install using `cmd notification allow_listener`.
+
+L7 (2026-12-18, S6): The 0% progress the user saw came from the earlier APK whose status bridge used the wrong DownloadManager column. Current bridge exposes `bytes`/`total` and the overlay renders `24% · 111 MB of 460 MB` with a matching 24% bar during a real download. A background WebView throttles its 1 s poll, so progress only ticks while SpokyBot is foregrounded; the download itself continues.

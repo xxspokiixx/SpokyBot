@@ -353,11 +353,41 @@ class MainActivity : Activity() {
                         val result = org.json.JSONObject()
                             .put("state", state)
                             .put("percent", (done * 100 / total).toInt().coerceIn(0, 100))
+                            .put("bytes", done)
+                            .put("total", total)
                         if (state == "downloaded") {
                             val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(updateDownloadId)
                             if (uri != null) result.put("mismatch", signaturesDiffer(uri, updateDownloadId))
                         }
                         return result.toString()
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun installedAppsJson(): String {
+                    val pm = packageManager
+                    val out = org.json.JSONArray()
+                    val apps = pm.getInstalledPackages(0).sortedBy { it.applicationInfo?.loadLabel(pm)?.toString().orEmpty() }
+                    for (info in apps) {
+                        val label = info.applicationInfo?.loadLabel(pm)?.toString().orEmpty()
+                        val pkg = info.packageName.orEmpty()
+                        if (label.isBlank() || pkg.isBlank()) continue
+                        if (info.applicationInfo?.flags?.and(android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue
+                        out.put(org.json.JSONObject().put("name", label).put("package", pkg))
+                        if (out.length() >= 250) break
+                    }
+                    return out.toString()
+                }
+
+                @android.webkit.JavascriptInterface
+                fun openApp(packageName: String) {
+                    if (!packageName.matches(Regex("[A-Za-z0-9_.]+"))) return
+                    runOnUiThread {
+                        runCatching {
+                            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return@runOnUiThread
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                        }
                     }
                 }
 

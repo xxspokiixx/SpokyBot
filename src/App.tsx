@@ -4,6 +4,7 @@ import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/s
 import { useShowThreads } from "@/lib/thread-preferences";
 import { androidBridge } from "@/lib/android-bridge";
 import { pushPhoneData } from "@/lib/android-phone-data";
+import { pollAndroidCommands } from "@/lib/android-apps";
 import { AndroidUpdateProgress } from "@/components/AndroidUpdateProgress";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { CloudTimeZoneSync } from "@/components/CloudTimeZone";
@@ -89,10 +90,17 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useEffect(() => {
     if (!androidBridge()) return;
     void pushPhoneData();
+    void pollAndroidCommands();
     const timer = setInterval(() => void pushPhoneData(), 30_000);
-    const onVisible = () => { if (document.visibilityState === "visible") void pushPhoneData(); };
+    const commandTimer = setInterval(() => void pollAndroidCommands(), 5_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") { void pushPhoneData(); void pollAndroidCommands(); }
+    };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+    return () => {
+      clearInterval(timer); clearInterval(commandTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   useEffect(() => {

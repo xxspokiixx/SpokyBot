@@ -51,7 +51,9 @@ export function AndroidUpdateProgress() {
               <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${status?.state === "installing" ? 100 : percent}%` }} />
             </div>
             {status?.state !== "installing" && status?.state !== "downloaded" && (
-              <p className="mt-2 text-center text-[12px] text-ink-secondary">{percent}%</p>
+              <p className="mt-2 text-center text-[12px] text-ink-secondary">
+                {percent}% · {Math.round((status?.bytes ?? 0) / 1048576)} MB of {Math.round((status?.total ?? 0) / 1048576)} MB
+              </p>
             )}
           </>
         )}

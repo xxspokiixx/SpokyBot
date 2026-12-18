@@ -16,6 +16,8 @@ export interface AndroidBridge {
   installUpdate?(url: string, filename: string): void;
   downloadStatusJson?(): string;
   uninstallApp?(): void;
+  installedAppsJson?(): string;
+  openApp?(packageName: string): void;
   backupData?(): void;
   restoreData?(): void;
   phoneDataJson?(): string;

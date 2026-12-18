@@ -1,8 +1,22 @@
 // POST /api/internal/android-phone-data: the phone WebView pushes a read-only snapshot; GET reads it for the agents tool.
-import { getPhoneSnapshot, setPhoneSnapshot, type PhoneSnapshot } from "../android-phone-data.ts";
+import { getPhoneSnapshot, queueDeviceCommand, setPhoneSnapshot, takeDeviceCommands, type PhoneSnapshot } from "../android-phone-data.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const androidPhoneDataRoutes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
+  if (path === "/api/internal/android-commands") {
+    if (method === "GET") return json(res, 200, { commands: takeDeviceCommands() });
+    if (method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be an object" });
+      const kind = "kind" in body ? body.kind : undefined;
+      const packageName = "packageName" in body ? body.packageName : undefined;
+      if (kind !== "open_app" || typeof packageName !== "string" || !/^[A-Za-z0-9_.]+$/.test(packageName)) {
+        return json(res, 400, { error: "expected an open_app command with a package name" });
+      }
+      queueDeviceCommand({ kind, packageName });
+      return json(res, 200, { ok: true });
+    }
+  }
   if (path !== "/api/internal/android-phone-data") return PASS;
   if (method === "POST") {
     const body = await readBody(req);
