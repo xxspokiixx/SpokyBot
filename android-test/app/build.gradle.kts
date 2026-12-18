@@ -17,7 +17,21 @@ android {
         versionName = "0.7683.0"
     }
 
+    // One key for every build, so a release can replace the previous install. CI's generated debug
+    // key differs from a local one and Android then refuses the update as a package conflict.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }

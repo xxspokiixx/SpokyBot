@@ -2,7 +2,8 @@
 // it autosaves (`<restore key>-<session>.json.enc`, cli/src/native/state.rs: AES-256-GCM under SHA-256 of the key text,
 // 12-byte nonce first, 16-byte tag last); signing out clears all three. The key stays in this server process; no bot or page ever sees it.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -314,7 +315,10 @@ async function runningState(target: BrowserSitesTarget, deps: BrowserSitesDeps):
     const written = [`${path}.enc`, path].find(existsSync);
     if (!written) throw new Error("The browser did not save its sign-ins.");
     return readState(written, target.encryptionKey);
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally {
+    try { await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+    catch (error) { console.warn(`[browser-sites] failed to remove temp dir ${scratch}:`, error); }
+  }
 }
 
 function directoryOf(target: BrowserSitesTarget): string {

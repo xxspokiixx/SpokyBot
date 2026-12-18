@@ -10,6 +10,7 @@ import {
   openExternalLink,
   platformLabel,
 } from "@/lib/app-links";
+import { androidBridge } from "@/lib/android-bridge";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { useOtherServerName } from "@/lib/other-server";
@@ -69,9 +70,11 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => v
           A desktop home for your agents, built on {APP_NAME}: open source, Apache 2.0 licensed.
         </p>
         <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-[13px]">
-          <AboutLink href={APP_REPOSITORY} label="GitHub" />
-          <AboutLink href={DOCS_URL} label="Docs" />
-          <AboutLink href={RELEASES_URL} label="Releases" />
+          {!androidBridge() && <>
+            <AboutLink href={APP_REPOSITORY} label="GitHub" />
+            <AboutLink href={DOCS_URL} label="Docs" />
+            <AboutLink href={RELEASES_URL} label="Releases" />
+          </>}
           <AboutLink href={LICENSE_URL} label="License" />
         </div>
         <button

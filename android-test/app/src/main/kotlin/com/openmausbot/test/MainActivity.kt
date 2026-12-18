@@ -2,17 +2,28 @@ package com.openmausbot.test
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.BufferedInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import android.util.Log
 import android.view.ViewGroup
 import android.view.View
@@ -59,12 +70,34 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        val phonePermissions = arrayOf(
+            android.Manifest.permission.READ_CALL_LOG,
+            android.Manifest.permission.READ_SMS,
+            android.Manifest.permission.READ_CONTACTS,
+            android.Manifest.permission.READ_CALENDAR,
+        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (phonePermissions.isNotEmpty()) requestPermissions(phonePermissions.toTypedArray(), REQUEST_PHONE_DATA)
         styleSystemBars()
         applyInsets()
         retryButton.setOnClickListener {
             bootLog.visibility = View.GONE
             startHostService()
         }
+        updateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                if (id != updateDownloadId) return
+                val downloaded = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id) ?: return
+                val install = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    setDataAndType(downloaded, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                }
+                updateInstalling = true
+                runCatching { startActivity(install) }
+            }
+        }
+        registerReceiver(updateReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         statusJob = scope?.launch {
             NodeState.status.collect { status -> render(status) }
@@ -117,6 +150,9 @@ class MainActivity : Activity() {
     }
 
     private var sawPaired = false
+    private var updateDownloadId = -1L
+    private var updateInstalling = false
+    private var updateReceiver: BroadcastReceiver? = null
 
     private fun render(status: NodeState.Status) {
         if (status.phase == NodeState.Phase.Ready) {
@@ -261,6 +297,127 @@ class MainActivity : Activity() {
                         android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                     }.getOrNull() ?: return
                     beginSave(PendingWrite(filename, mimeType.orOctetStream(), null, bytes))
+                }
+
+                /** Fetch our latest release APK and hand it to the installer when the download finishes. */
+                @android.webkit.JavascriptInterface
+                fun installUpdate(url: String, filename: String) {
+                    if (url.isBlank() || filename.isBlank()) return
+                    runOnUiThread {
+                        if (!packageManager.canRequestPackageInstalls()) {
+                            runCatching {
+                                startActivity(Intent(
+                                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"),
+                                ))
+                            }
+                            return@runOnUiThread
+                        }
+                        val manager = getSystemService(DownloadManager::class.java)
+                        val request = DownloadManager.Request(Uri.parse(url))
+                            .setTitle("SpokyBot update")
+                            .setDescription(filename)
+                            .setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, filename)
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            .setAllowedOverMetered(true)
+                        updateDownloadId = manager.enqueue(request)
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun downloadStatusJson(): String {
+                    if (updateInstalling) return org.json.JSONObject().put("state", "installing").toString()
+                    if (updateDownloadId < 0L) return org.json.JSONObject().put("state", "idle").toString()
+                    val cursor = getSystemService(DownloadManager::class.java)
+                        .query(DownloadManager.Query().setFilterById(updateDownloadId)) ?: return org.json.JSONObject().put("state", "idle").toString()
+                    cursor.use {
+                        if (!it.moveToNext()) return org.json.JSONObject().put("state", "idle").toString()
+                        val status = it.getInt(it.getColumnIndex(DownloadManager.COLUMN_STATUS))
+                        val total = it.getLong(it.getColumnIndex("total_bytes")).coerceAtLeast(1L)
+                        val done = it.getLong(it.getColumnIndex("bytes_downloaded_so_far"))
+                        val state = when (status) {
+                            DownloadManager.STATUS_SUCCESSFUL -> "downloaded"
+                            DownloadManager.STATUS_FAILED -> "failed"
+                            DownloadManager.STATUS_PAUSED -> "paused"
+                            else -> "downloading"
+                        }
+                        return org.json.JSONObject()
+                            .put("state", state)
+                            .put("percent", (done * 100 / total).toInt().coerceIn(0, 100))
+                            .toString()
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun backupData() {
+                    runOnUiThread {
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_TITLE, "spokybot-backup.zip")
+                        }
+                        runCatching { startActivityForResult(intent, REQUEST_BACKUP) }
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun restoreData() {
+                    runOnUiThread {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/zip"
+                        }
+                        runCatching { startActivityForResult(intent, REQUEST_RESTORE) }
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
+                fun phoneDataJson(): String = try {
+                    phoneDataSnapshot()
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                private fun phoneDataSnapshot(): String {
+                    val root = org.json.JSONObject()
+                    val granted = org.json.JSONArray()
+                    val wanted = listOf(
+                        "calls" to android.Manifest.permission.READ_CALL_LOG,
+                        "sms" to android.Manifest.permission.READ_SMS,
+                        "contacts" to android.Manifest.permission.READ_CONTACTS,
+                        "calendar" to android.Manifest.permission.READ_CALENDAR,
+                    )
+                    val allowed = mutableSetOf<String>()
+                    for ((name, permission) in wanted) {
+                        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                            granted.put(name)
+                            allowed.add(name)
+                        }
+                    }
+                    if (android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true) granted.put("notifications")
+                    root.put("granted", granted)
+                    if ("calls" in allowed) root.put("calls", readCalls())
+                    if ("sms" in allowed) root.put("sms", readSms())
+                    if ("contacts" in allowed) root.put("contacts", readContacts())
+                    if ("calendar" in allowed) root.put("events", readEvents())
+                    if (granted.toString().contains("notifications")) root.put("notifications", org.json.JSONArray(PhoneNotificationsService.recent(this@MainActivity)))
+                    return root.toString()
+                }
+
+                @android.webkit.JavascriptInterface
+                fun requestPhonePermissions() {
+                    val permissions = arrayOf(
+                        android.Manifest.permission.READ_CALL_LOG,
+                        android.Manifest.permission.READ_SMS,
+                        android.Manifest.permission.READ_CONTACTS,
+                        android.Manifest.permission.READ_CALENDAR,
+                    ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                    if (permissions.isNotEmpty()) requestPermissions(permissions.toTypedArray(), REQUEST_PHONE_DATA)
+                }
+
+                @android.webkit.JavascriptInterface
+                fun openNotificationSettings() {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 }
             },
             "ombAndroidCaps",
@@ -599,6 +756,14 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode == REQUEST_BACKUP) {
+            if (resultCode == Activity.RESULT_OK) data?.data?.let { uri -> Thread { writeBackup(uri) }.start() }
+            return
+        }
+        if (requestCode == REQUEST_RESTORE) {
+            if (resultCode == Activity.RESULT_OK) data?.data?.let { uri -> Thread { restoreBackup(uri) }.start() }
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
@@ -678,6 +843,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        updateReceiver?.let { runCatching { unregisterReceiver(it) } }
+        updateReceiver = null
         statusJob?.cancel()
         scope?.cancel()
         pendingMicRequest?.let { (request, _) -> runCatching { request.deny() } }
@@ -689,6 +856,148 @@ class MainActivity : Activity() {
             view.destroy()
         }
         super.onDestroy()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readCalls(): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        val projection = arrayOf(
+            android.provider.CallLog.Calls.NUMBER,
+            android.provider.CallLog.Calls.CACHED_NAME,
+            android.provider.CallLog.Calls.TYPE,
+            android.provider.CallLog.Calls.DURATION,
+            android.provider.CallLog.Calls.DATE,
+        )
+        val cursor = contentResolver.query(
+            android.provider.CallLog.Calls.CONTENT_URI, projection, null, null,
+            "${android.provider.CallLog.Calls.DATE} DESC",
+        ) ?: return out
+        cursor.use {
+            val number = it.getColumnIndex(projection[0]); val name = it.getColumnIndex(projection[1])
+            val type = it.getColumnIndex(projection[2]); val duration = it.getColumnIndex(projection[3]); val date = it.getColumnIndex(projection[4])
+            while (it.moveToNext() && out.length() < 200) {
+                val kind = when (if (type >= 0) it.getInt(type) else -1) {
+                    android.provider.CallLog.Calls.INCOMING_TYPE -> "incoming"
+                    android.provider.CallLog.Calls.OUTGOING_TYPE -> "outgoing"
+                    android.provider.CallLog.Calls.MISSED_TYPE -> "missed"
+                    else -> "other"
+                }
+                out.put(org.json.JSONObject()
+                    .put("number", if (number >= 0) it.getString(number) else "")
+                    .put("name", if (name >= 0) it.getString(name) else "")
+                    .put("type", kind)
+                    .put("duration", if (duration >= 0) it.getInt(duration) else 0)
+                    .put("at", if (date >= 0) it.getLong(date) else 0L))
+            }
+        }
+        return out
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readSms(): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        val uri = Uri.parse("content://sms/inbox")
+        val projection = arrayOf("address", "body", "date")
+        val cursor = contentResolver.query(uri, projection, null, null, "date DESC") ?: return out
+        cursor.use {
+            while (it.moveToNext() && out.length() < 30) {
+                out.put(org.json.JSONObject()
+                    .put("address", it.getString(it.getColumnIndex("address")).orEmpty())
+                    .put("body", it.getString(it.getColumnIndex("body")).orEmpty())
+                    .put("at", it.getLong(it.getColumnIndex("date"))))
+            }
+        }
+        return out
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readContacts(): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        val projection = arrayOf(
+            android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+        )
+        val cursor = contentResolver.query(
+            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection, null, null,
+            "${projection[0]} ASC",
+        ) ?: return out
+        cursor.use {
+            while (it.moveToNext() && out.length() < 300) {
+                out.put(org.json.JSONObject()
+                    .put("name", it.getString(it.getColumnIndex(projection[0])).orEmpty())
+                    .put("number", it.getString(it.getColumnIndex(projection[1])).orEmpty()))
+            }
+        }
+        return out
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readEvents(): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        val now = System.currentTimeMillis()
+        val end = now + 2 * 24 * 60 * 60 * 1000L
+        val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .appendPath(now.toString()).appendPath(end.toString()).build()
+        val projection = arrayOf(
+            android.provider.CalendarContract.Instances.TITLE,
+            android.provider.CalendarContract.Instances.BEGIN,
+            android.provider.CalendarContract.Instances.END,
+            android.provider.CalendarContract.Instances.ALL_DAY,
+        )
+        val cursor = contentResolver.query(uri, projection, null, null, "${projection[1]} ASC") ?: return out
+        cursor.use {
+            while (it.moveToNext()) {
+                out.put(org.json.JSONObject()
+                    .put("title", it.getString(it.getColumnIndex(projection[0])).orEmpty())
+                    .put("start", it.getLong(it.getColumnIndex(projection[1])))
+                    .put("end", it.getLong(it.getColumnIndex(projection[2])))
+                    .put("allDay", it.getInt(it.getColumnIndex(projection[3])) != 0))
+            }
+        }
+        return out
+    }
+
+    private fun backupRoots(): List<File> = listOf(
+        File(filesDir, "data"), File(filesDir, "user-data"),
+        File(filesDir, "home/.config/opencode"), File(filesDir, "home/.local/share/opencode"),
+    )
+
+    private fun zipDirectory(dir: File, prefix: String, out: ZipOutputStream) {
+        for (child in dir.listFiles() ?: return) {
+            val name = "$prefix/${child.name}"
+            if (child.isDirectory) zipDirectory(child, name, out)
+            else if (child.isFile && child.length() < 64L * 1024 * 1024) {
+                out.putNextEntry(ZipEntry(name))
+                FileInputStream(child).use { it.copyTo(out) }
+                out.closeEntry()
+            }
+        }
+    }
+
+    private fun writeBackup(uri: Uri) {
+        contentResolver.openOutputStream(uri)?.use { stream ->
+            ZipOutputStream(stream).use { out ->
+                for (root in backupRoots()) if (root.exists()) zipDirectory(root, root.name, out)
+            }
+        }
+    }
+
+    private fun restoreBackup(uri: Uri) {
+        contentResolver.openInputStream(uri)?.use { stream ->
+            ZipInputStream(BufferedInputStream(stream)).use { input ->
+                var entry = input.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    if (!entry.isDirectory && !name.contains("..")) {
+                        val target = File(filesDir, name)
+                        target.parentFile?.mkdirs()
+                        FileOutputStream(target).use { input.copyTo(it) }
+                    }
+                    input.closeEntry()
+                    entry = input.nextEntry
+                }
+            }
+        }
     }
 
     private fun styleSystemBars() {
@@ -752,6 +1061,9 @@ class MainActivity : Activity() {
 
     /** Dictation's own request, kept apart from the WebView's so granting one starts the right thing. */
     private const val REQUEST_SPEECH_MIC = 11
+    private const val REQUEST_PHONE_DATA = 77
+    private const val REQUEST_BACKUP = 21
+    private const val REQUEST_RESTORE = 22
         internal const val CAPTURE_DIR = "camera-captures"
         private const val MESSAGES_CHANNEL = "omb-messages"
         private const val MESSAGES_SILENT_CHANNEL = "omb-messages-silent"

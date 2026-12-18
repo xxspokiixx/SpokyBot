@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
 
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest";
+export const SPOKY_RELEASE_URL = "https://api.github.com/repos/xxspokiixx/SpokyBot/releases/latest";
 const CACHE_MS = 60 * 60_000;
 
 /** "managed" is a hosted or Cloud server that is updated for its owner. */
@@ -65,6 +66,8 @@ export interface UpdateCheck {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  /** A downloadable APK on this server's own fork, for an Android shell that can install it. */
+  assetUrl?: string;
   command?: string;
   restart?: boolean;
 }
@@ -75,8 +78,11 @@ export function createUpdateChecker(options: {
   install: InstallKind;
   fetch?: typeof fetch;
   now?: () => number;
+  releaseUrl?: string;
+  apkAsset?: boolean;
 }) {
   const fetchRelease = options.fetch ?? fetch;
+  const releaseUrl = options.releaseUrl ?? LATEST_RELEASE_URL;
   const now = options.now ?? Date.now;
   let cached: { at: number; result: UpdateCheck } | undefined;
   let inflight: Promise<UpdateCheck> | undefined;
@@ -92,19 +98,21 @@ export function createUpdateChecker(options: {
     if (cached && now() - cached.at < CACHE_MS) return cached.result;
     inflight ??= (async () => {
       try {
-        const response = await fetchRelease(LATEST_RELEASE_URL, {
+        const response = await fetchRelease(releaseUrl, {
           headers: { accept: "application/vnd.github+json", "user-agent": "openmausbot-update-check" },
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-        const release = await response.json() as { tag_name?: unknown; html_url?: unknown };
+        const release = await response.json() as { tag_name?: unknown; html_url?: unknown; assets?: Array<{ name?: unknown; browser_download_url?: unknown }> };
         if (typeof release.tag_name !== "string") throw new Error("GitHub sent no release tag");
         const latest = release.tag_name.replace(/^v/, "");
+        const apk = options.apkAsset ? release.assets?.find((asset) => typeof asset.name === "string" && asset.name.endsWith(".apk")) : undefined;
         const result: UpdateCheck = {
           ...base(),
           latest,
           available: isNewerVersion(latest, options.current),
           ...(typeof release.html_url === "string" ? { releaseUrl: release.html_url } : {}),
+          ...(apk && typeof apk.browser_download_url === "string" ? { assetUrl: apk.browser_download_url } : {}),
         };
         cached = { at: now(), result };
         return result;

@@ -8,6 +8,7 @@ export interface ServerUpdateCheck {
   latest?: string;
   available: boolean;
   releaseUrl?: string;
+  assetUrl?: string;
   command?: string;
   restart?: boolean;
 }

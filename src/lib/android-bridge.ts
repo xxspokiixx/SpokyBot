@@ -12,6 +12,14 @@ export interface AndroidBridge {
   openExternal(url: string): void;
   download(url: string, filename: string, mimeType: string): void;
   downloadBase64(filename: string, mimeType: string, base64: string): void;
+  /** Download a release APK and install it when the download finishes. */
+  installUpdate?(url: string, filename: string): void;
+  downloadStatusJson?(): string;
+  backupData?(): void;
+  restoreData?(): void;
+  phoneDataJson?(): string;
+  requestPhonePermissions?(): void;
+  openNotificationSettings?(): void;
   saveBackup(url: string, filename: string): void;
   /** Native dictation, the phone's stand-in for the desktop's speech helper. */
   speechStart?(): boolean;

@@ -1,0 +1,19 @@
+import { describe, expect, it } from "vitest";
+
+import { getPhoneSnapshot, setPhoneSnapshot } from "./android-phone-data.ts";
+
+describe("the Android phone snapshot", () => {
+  it("keeps only the latest authorized snapshot in memory", () => {
+    setPhoneSnapshot({ at: Date.now(), granted: ["calls"], calls: [{ number: "100", at: 1 }] });
+    setPhoneSnapshot({ at: Date.now(), granted: ["sms"], sms: [{ body: "hi", at: 2 }] });
+    const snapshot = getPhoneSnapshot();
+    expect(snapshot?.granted).toEqual(["sms"]);
+    expect(snapshot?.sms?.[0]?.body).toBe("hi");
+    expect(snapshot?.calls).toBeUndefined();
+  });
+
+  it("expires a stale snapshot", () => {
+    setPhoneSnapshot({ at: Date.now() - 6 * 60_000, granted: [] });
+    expect(getPhoneSnapshot()).toBeNull();
+  });
+});

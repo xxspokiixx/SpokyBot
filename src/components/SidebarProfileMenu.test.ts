@@ -368,6 +368,20 @@ describe("Get the phone app", () => {
   });
 });
 
+describe("the Android shell's account menu", () => {
+  it("hides phone pairing rows and offers About directly", () => {
+    vi.stubGlobal("window", { ombAndroidCaps: { capabilitiesJson: () => "{}" } });
+    const noop = () => {};
+    const items = profileMenuItems({
+      phone: [{ key: "phone-access", label: "Phone access", onSelect: noop }], usage: true, update: null, account: null,
+      onUsage: noop, onSettings: noop, onShortcuts: noop, onAbout: noop, onHelp: noop, onFeedback: noop, onAccount: noop,
+    });
+    expect(items.map((item) => item.key)).toEqual(["usage", "phone-access", "about", "settings"]);
+    expect(items.find((item) => item.key === "about")!.label).toBe("About");
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("profileMenuItems", () => {
   const noop = () => {};
   const build = (patch: Partial<Parameters<typeof profileMenuItems>[0]> = {}) => profileMenuItems({

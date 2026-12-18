@@ -1,7 +1,7 @@
 import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { createUpdateChecker, installKind, isNewerVersion, LATEST_RELEASE_URL } from "./update-check.ts";
+import { createUpdateChecker, installKind, isNewerVersion, LATEST_RELEASE_URL, SPOKY_RELEASE_URL } from "./update-check.ts";
 
 const release = (tag: string) =>
   ({ ok: true, status: 200, json: async () => ({ tag_name: tag, html_url: `https://github.com/milind-soni/OpenMausBot/releases/tag/${tag}` }) }) as Response;
@@ -51,6 +51,24 @@ describe("server update check", () => {
       restart: false,
     });
     expect(fetch).toHaveBeenCalledWith(LATEST_RELEASE_URL, expect.anything());
+  });
+
+  it("exposes our fork's APK asset for an Android shell", async () => {
+    const fetch = vi.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        tag_name: "v0.7691.0",
+        html_url: "https://github.com/xxspokiixx/SpokyBot/releases/tag/v0.7691.0",
+        assets: [{ name: "app-debug.apk", browser_download_url: "https://github.com/xxspokiixx/SpokyBot/releases/download/v0.7691.0/app-debug.apk" }],
+      }),
+    }) as Response);
+    const check = createUpdateChecker({ current: "0.7690.0", install: "unknown", fetch, releaseUrl: SPOKY_RELEASE_URL, apkAsset: true });
+    expect(await check()).toMatchObject({
+      available: true,
+      latest: "0.7691.0",
+      assetUrl: "https://github.com/xxspokiixx/SpokyBot/releases/download/v0.7691.0/app-debug.apk",
+    });
+    expect(fetch).toHaveBeenCalledWith(SPOKY_RELEASE_URL, expect.anything());
   });
 
   it("says up to date, and asks GitHub at most once an hour", async () => {

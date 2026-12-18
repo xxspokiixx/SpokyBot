@@ -2,7 +2,8 @@
 // Host and forwarded headers; the loopback bind never changes. The operator owns DNS and reachable ports 80 and 443.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -90,7 +91,8 @@ export async function ensureCaddy(options: {
     chmodSync(staging, 0o755);
     renameSync(staging, destination);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    try { await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  catch (error) { console.warn(`[caddy] failed to remove temp dir ${scratch}:`, error); }
   }
   return destination;
 }

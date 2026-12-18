@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownToLine,
@@ -39,6 +39,8 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { ShortcutHint } from "./ShortcutHint";
 import { useSidebarPhoneStatus } from "./SidebarPhoneButton";
 import { api, useStore, type Action } from "@/state/store";
+import { androidBridge } from "@/lib/android-bridge";
+import { startAndroidUpdate } from "@/lib/android-update";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
 import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
 import { useUpdaterState, type UpdaterState } from "@/lib/updater";
@@ -223,6 +225,24 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   const [check, setCheck] = useState<ServerUpdateCheck | null>(null);
   const otherServer = useOtherServerName(enabled);
 
+  const runCheck = useCallback(() => {
+    setPhase("checking");
+    void api<ServerUpdateCheck>("/api/updates/check", { timeoutMs: 20_000 })
+      .then((next) => {
+        setCheck(next);
+        setPhase(serverCheckPhase(next));
+      })
+      .catch(() => setPhase("error"));
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    runCheck();
+    const onVisible = () => { if (document.visibilityState === "visible") runCheck(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [enabled, runCheck]);
+
   useEffect(() => {
     if (phase !== "up-to-date") return;
     const timer = setTimeout(() => setPhase("idle"), 3000);
@@ -246,15 +266,13 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
       attention: phase === "available" || phase === "reload" || phase === "error",
       attentionTone: phase === "error" ? "danger" : "accent",
       onSelect: () => {
-        if (phase === "available" && check?.releaseUrl) return void openExternalLink(check.releaseUrl);
+        if (phase === "available") {
+          const bridge = androidBridge();
+          if (bridge?.installUpdate && check?.assetUrl) return startAndroidUpdate(check.assetUrl, `SpokyBot-${check.latest ?? "update"}.apk`);
+          if (check?.releaseUrl) return void openExternalLink(check.releaseUrl);
+        }
         if (phase === "reload") return window.location.reload();
-        setPhase("checking");
-        void api<ServerUpdateCheck>("/api/updates/check", { timeoutMs: 20_000 })
-          .then((next) => {
-            setCheck(next);
-            setPhase(serverCheckPhase(next));
-          })
-          .catch(() => setPhase("error"));
+        runCheck();
       },
     },
   };
@@ -503,7 +521,10 @@ export function profileMenuItems({
     icon: <Gauge size={18} />,
     onSelect: onUsage,
   } : null;
-  const support: SidebarMenuItem = { key: "support", label: t("sidebar.menu.support"), icon: <LifeBuoy size={18} />, submenu: help, onSelect: () => {} };
+  // The Android APK is the phone: pairing and "get the app" rows would only point at a device the person already holds.
+  const support: SidebarMenuItem = androidBridge()
+    ? { key: "about", label: t("sidebar.menu.about"), icon: <Info size={18} />, separatorBefore: true, onSelect: onAbout }
+    : { key: "support", label: t("sidebar.menu.support"), icon: <LifeBuoy size={18} />, submenu: help, onSelect: () => {} };
   const settings: SidebarMenuItem = { key: "settings", label: t("sidebar.menu.settings"), icon: <SettingsIcon size={18} />, onSelect: onSettings };
   const accountItem: SidebarMenuItem | null = account ? { key: "account", label: account, icon: <CircleUserRound size={18} />, onSelect: onAccount } : null;
   const present = (...items: Array<SidebarMenuItem | null | false>) => items.filter((item): item is SidebarMenuItem => Boolean(item));
@@ -583,8 +604,15 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const openCloudAccount = () => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
   const move = useAccountMove(state.config?.cloudHome === true, { onOpen: openCloudAccount, onPairPhone: () => dispatch(phonePairingSettingsAction()) });
 
+  const phoneBridge = androidBridge();
   const items = profileMenuItems({
-    phone: simple
+    phone: phoneBridge ? [{
+      key: "phone-access",
+      label: "Phone access",
+      subtitle: "Calls, SMS, contacts, calendar, notifications",
+      icon: <Smartphone size={18} />,
+      onSelect: () => { phoneBridge.requestPhonePermissions?.(); phoneBridge.openNotificationSettings?.(); },
+    }] : simple
       ? simplePhoneItems({ connected: phone.kind === "connected", onGetApp: () => setPhoneAppOpen(true) })
       : phoneMenuItems({
         destinations,

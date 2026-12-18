@@ -53,4 +53,14 @@ describe("About", () => {
       "Verbunden mit Office Mac · Version 0.1.116",
     ]);
   });
+
+  it("on the Android shell drops GitHub, Docs and Releases but keeps the license", () => {
+    const html = about({
+      ombAndroidCaps: { capabilitiesJson: () => "{}" },
+      ogb: { platform: "android", app: { version: "0.7690.0", ownPage: true } },
+      location: { host: "127.0.0.1:8799" },
+    });
+    for (const label of ["GitHub", "Docs", "Releases"]) expect(html).not.toContain(label);
+    expect(html).toContain("License");
+  });
 });

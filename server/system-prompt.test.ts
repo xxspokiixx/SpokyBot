@@ -25,6 +25,7 @@ import {
   AUTOMATION_REPLY_PROMPT,
   SANDBOX_DESKTOP_INPUT,
   SIGN_IN_PROMPT,
+  ANDROID_FAST_PATH_PROMPT,
   savedLoginsPrompt,
   type ComputerPromptKind,
 } from "./system-prompt.ts";
@@ -481,5 +482,13 @@ describe("how every bot replies", () => {
     expect(WIDGET_PROMPT).not.toContain("never end a turn with a question in text that a form could ask");
     expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata");
     expect(TRIGGER_PROMPT).toContain("where its results will appear, what each run covers, and when the first run is");
+  });
+});
+
+describe("the phone fast path", () => {
+  it("bounds simple work without changing multi-step rules", () => {
+    expect(ANDROID_FAST_PATH_PROMPT).toContain("one short reply, no planning narration and no tool calls");
+    expect(ANDROID_FAST_PATH_PROMPT).toContain("at most one browser call");
+    expect(ANDROID_FAST_PATH_PROMPT).toContain("Genuinely multi-step work still follows the normal rules");
   });
 });

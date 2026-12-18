@@ -580,21 +580,15 @@ class NodeHostService : Service() {
             NodeState.update(detail = "config.json already present; seed skipped")
             return
         }
-        val engine = File(File(filesDir, INSTALL_DIR), "engine/fake-claude-cli.ts")
         try {
             config.writeText(
                 "{\"features\":{\"browser\":true,\"skillsLibrary\":true}," +
                     "\"browserEngine\":{\"engine\":\"chrome\"}," +
                     "\"instances\":{" +
                     "\"opencodeGo\":{\"driver\":\"opencodeGo\"}," +
-                    "\"claude\":{\"driver\":\"claudeAgent\",\"displayName\":\"SpokyBot (fixture)\"," +
-                    "\"config\":{\"cli\":\"" + escapeJson("$nodePath ${engine.absolutePath}") + "\"}}," +
                     "\"nvidiaNim\":{\"driver\":\"nvidia-nim\",\"displayName\":\"NVIDIA NIM\"}}}",
             )
-            NodeState.update(
-                detail = if (engine.exists()) "config.json seeded (fixture engine, browser off)"
-                else "config.json seeded (fixture engine file missing, browser off)",
-            )
+            NodeState.update(detail = "config.json seeded (browser on, OpenCode engine)")
         } catch (e: IOException) {
             NodeState.update(detail = "config.json seed failed: ${e.message}")
         }

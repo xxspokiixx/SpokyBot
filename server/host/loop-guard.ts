@@ -101,7 +101,16 @@ function shown(key: string | null): CountedCall | null {
 type ToolStart = Extract<RuntimeEvent, { type: "item.started" }>;
 
 function countedCall(event: RuntimeEvent): CountedCall | null {
-  if (event.type === "request.opened" && event.requestType === "permission") return shown(callKey(event.tool, event.summary));
+  if (event.type === "request.opened" && event.requestType === "permission") {
+    const notice = shown(callKey(event.tool, event.summary));
+    const command = event.commandLine ?? event.command?.command;
+    if ((event.tool !== "shell" && event.tool !== "Bash") || !command?.trim()) return notice;
+    return {
+      key: `${event.tool}-command:${JSON.stringify([command, event.command?.cwd])}`,
+      tool: event.tool,
+      args: notice?.args ?? "command",
+    };
+  }
   if (event.type !== "item.started" || event.itemType !== "tool") return null;
   const key = toolItemKey(event.title, event.input);
   // The chip quotes the title only, never the input the key counts on.
