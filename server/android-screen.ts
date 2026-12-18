@@ -105,11 +105,19 @@ export interface PhoneStep {
 
 /** Runs a known navigation sequence in one call: the wins are the model round trips, not the socket. */
 export async function runAndroidBatch(steps: PhoneStep[], options: Options = {}): Promise<AndroidScreen> {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   for (const step of steps) {
-    await sendAndroidAction(step.action, step.fields ?? {}, options);
-    if (step.wait_ms && step.wait_ms > 0 && step.wait_ms <= 1500) {
-      await new Promise((resolve) => setTimeout(resolve, step.wait_ms));
+    const fields = step.fields ?? {};
+    try {
+      await sendAndroidAction(step.action, fields, options);
+    } catch (error) {
+      // Tapping Search opens an animated field; typing immediately can land before it has focus.
+      if (step.action !== "type") throw error;
+      await pause(400);
+      await sendAndroidAction(step.action, fields, options);
     }
+    const wait = step.wait_ms ?? 300;
+    if (wait > 0 && wait <= 1500) await pause(wait);
   }
   return readAndroidScreen(options);
 }
