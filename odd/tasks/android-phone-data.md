@@ -16,7 +16,7 @@ S6 (verbatim user request): "Que se vea lo que lleva descargado."
 - T2 — S2 — inline — WebView snapshot pusher and harness endpoint/store; status: done — auto-push on load/resume/30 s, in-memory TTL 5 min; commit: none.
 - T3 — S2,S3 — inline — MCP tools for the bot reading the snapshot; status: done — `agents_phone_data`; commit: none.
 - T4 — S1-S4 — focused tests, typecheck, on-device verification; status: done — 93 tests green, real call/SMS/calendar answers; commit: none.
-- T5 — S5,S6 — installed-app list, `agents_android_open_app` tool with a queued command channel, notification `channel` field, and MB download progress; status: done — 94 tests green, on-device bot turn and progress verified; commit: none.
+- T5 — S5,S6 — installed-app list, `agents_android_open_app` tool with a queued command channel, notification `channel` field, and MB download progress; status: done — 94 tests green, on-device bot turn and progress verified; commit: 7af380a6d7.
 
 ## Log
 
@@ -33,3 +33,5 @@ L5: On-device proof after granting READ_CALL_LOG/READ_SMS/READ_CONTACTS/READ_CAL
 L6 (2026-12-18, tablet `R52RC08JS2E`): Added `QUERY_ALL_PACKAGES`, Kotlin `installedAppsJson` (90 non-system apps on the tablet) and `openApp(package)` guarded by a package-name regex. The WebView includes `apps` in the snapshot and polls `GET /api/internal/android-commands` every 5 s; `POST` queues commands, and `GET` takes them as the acknowledgement. New `agents_android_open_app` tool validates the package against the latest snapshot before queueing, so it cannot launch an arbitrary name. Verified with a real bot turn: `agents_android_open_app` returned ok=true, the bot replied "Listo, abrí Telegram", and Telegram became the top resumed activity after being force-stopped. No direct reading of Slack private data: for a channel, the bot reads the notification mirror, now extended with `channel` from `EXTRA_CONVERSATION_TITLE`/`EXTRA_SUB_TEXT` and `bigText`; a notification posted through `cmd notification` was captured into the snapshot. Notification listener had to be re-enabled after the clean install using `cmd notification allow_listener`.
 
 L7 (2026-12-18, S6): The 0% progress the user saw came from the earlier APK whose status bridge used the wrong DownloadManager column. Current bridge exposes `bytes`/`total` and the overlay renders `24% · 111 MB of 460 MB` with a matching 24% bar during a real download. A background WebView throttles its 1 s poll, so progress only ticks while SpokyBot is foregrounded; the download itself continues.
+
+L8 (2026-12-18): Commit `7af380a6d7` pushed; CI run `50250020686` succeeded and published `v0.7697.0` as Latest. Tablet `/api/updates/check` reports `latest=0.7697.0 available=true`. RDD assess was medium / `under_budget` once generated assets were stashed and untracked files declared; the initial high was `unassessable` noise, not a risk signal. Generated assets remain in stash@{0}; CI regenerates them.
