@@ -50,7 +50,7 @@ class AdbPairing(private val context: Context) {
             socket.soTimeout = 15_000
             socket.startHandshake()
             stage = "export"
-            val exporter = org.conscrypt.Conscrypt.exportKeyingMaterial(socket, "adb-label", null, 64)
+            val exporter = org.conscrypt.Conscrypt.exportKeyingMaterial(socket, "adb-label\u0000", null, 64)
             val password = code.toByteArray() + exporter
             val spake = Spake2Context(Spake2Role.ALICE, "adb pair client\u0000".toByteArray(), "adb pair server\u0000".toByteArray())
             val output = socket.outputStream

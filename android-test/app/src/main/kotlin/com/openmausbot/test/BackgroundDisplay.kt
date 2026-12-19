@@ -17,7 +17,7 @@ class BackgroundDisplay(private val context: Context) {
         val apk = adb.shell(endpoint.host, endpoint.port, "pm path com.openmausbot.test", tls = endpoint.tls)
             .lineSequence().firstOrNull { it.startsWith("package:") }?.removePrefix("package:")
             ?: return "{\"error\":\"Could not find our APK path\"}"
-        val start = "CLASSPATH=$apk setsid app_process /system/bin com.openmausbot.test.ShellHelperKt " +
+        val start = "CLASSPATH=$apk setsid app_process /system/bin com.openmausbot.test.ShellHelperKt 360 640 240 " +
             ">/data/local/tmp/omb-agent.log 2>&1 </dev/null & sleep 2"
         adb.shell(endpoint.host, endpoint.port, start, 20_000, endpoint.tls)
         for (attempt in 0 until 20) {
