@@ -372,6 +372,14 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun backgroundShellSizedJson(width: Int, height: Int, dpi: Int): String = try {
+                    backgroundStopJson()
+                    BackgroundDisplay(this@MainActivity).start(width, height, dpi)
+                } catch (e: Exception) {
+                    org.json.JSONObject().put("error", e.toString()).toString()
+                }
+
+                @android.webkit.JavascriptInterface
                 fun backgroundStopJson(): String = try {
                     val state = File("/data/local/tmp/omb-agent.json")
                     val pid = runCatching {

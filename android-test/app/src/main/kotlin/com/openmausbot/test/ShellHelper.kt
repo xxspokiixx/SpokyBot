@@ -18,9 +18,9 @@ fun main(args: Array<String>) {
     val system = at.getMethod("getSystemContext").invoke(thread) as Context
     val shell = system.createPackageContext("com.android.shell", 0)
     val displayManager = shell.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-    val width = args.getOrNull(0)?.toIntOrNull()?.coerceIn(240, 720) ?: 360
-    val height = args.getOrNull(1)?.toIntOrNull()?.coerceIn(320, 1280) ?: 640
-    val dpi = args.getOrNull(2)?.toIntOrNull()?.coerceIn(120, 480) ?: 240
+    val width = args.getOrNull(0)?.toIntOrNull()?.coerceIn(120, 720) ?: 160
+    val height = args.getOrNull(1)?.toIntOrNull()?.coerceIn(180, 1280) ?: 240
+    val dpi = args.getOrNull(2)?.toIntOrNull()?.coerceIn(80, 480) ?: 80
     val reader = ImageReader.newInstance(width, height, ImageFormat.RGB_565, 2)
 
     // Own display group + own focus keep the person's screen untouched; ALWAYS_UNLOCKED lets agents

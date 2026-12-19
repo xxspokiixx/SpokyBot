@@ -11,13 +11,16 @@ import java.util.concurrent.TimeUnit
 class BackgroundDisplay(private val context: Context) {
     private data class Endpoint(val host: String, val port: Int, val tls: Boolean = false)
 
-    fun start(): String {
+    fun start(width: Int = 160, height: Int = 240, dpi: Int = 80): String {
         val endpoint = Endpoint("127.0.0.1", 5555)
         val adb = AdbClient(context)
         val apk = adb.shell(endpoint.host, endpoint.port, "pm path com.openmausbot.test", tls = endpoint.tls)
             .lineSequence().firstOrNull { it.startsWith("package:") }?.removePrefix("package:")
             ?: return "{\"error\":\"Could not find our APK path\"}"
-        val start = "CLASSPATH=$apk setsid app_process /system/bin com.openmausbot.test.ShellHelperKt 360 640 240 " +
+        val safeWidth = width.coerceIn(120, 720)
+        val safeHeight = height.coerceIn(180, 1280)
+        val safeDpi = dpi.coerceIn(80, 480)
+        val start = "CLASSPATH=$apk setsid app_process /system/bin com.openmausbot.test.ShellHelperKt $safeWidth $safeHeight $safeDpi " +
             ">/data/local/tmp/omb-agent.log 2>&1 </dev/null & sleep 2"
         adb.shell(endpoint.host, endpoint.port, start, 20_000, endpoint.tls)
         for (attempt in 0 until 20) {
