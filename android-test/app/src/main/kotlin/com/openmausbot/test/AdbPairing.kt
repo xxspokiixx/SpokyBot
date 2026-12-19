@@ -149,7 +149,9 @@ class AdbPairing(private val context: Context) {
                 manager.resolveService(service, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(service: NsdServiceInfo?, errorCode: Int) { latch.countDown() }
                     override fun onServiceResolved(service: NsdServiceInfo) {
-                        found = Endpoint(service.host?.hostAddress ?: return latch.countDown(), service.port)
+                        // The pairing server listens on the device itself; its mDNS address can be a
+                        // Wi-Fi IP that is unreachable from the app's own network namespace.
+                        found = Endpoint("127.0.0.1", service.port)
                         latch.countDown()
                     }
                 })
