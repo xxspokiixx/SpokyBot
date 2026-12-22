@@ -394,8 +394,24 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun pairStatusJson(): String {
+                    val wifiOn = android.provider.Settings.Global.getInt(
+                        this@MainActivity.contentResolver, "adb_wifi_enabled", 0,
+                    ) == 1
+                    val paired = wifiOn && this@MainActivity
+                        .getSharedPreferences("omb_pairing", android.content.Context.MODE_PRIVATE)
+                        .getBoolean("paired", false)
+                    return org.json.JSONObject().put("paired", paired).toString()
+                }
+
+                @android.webkit.JavascriptInterface
                 fun pairDeviceJson(code: String): String = try {
-                    AdbPairing(this@MainActivity).pair(code)
+                    val result = AdbPairing(this@MainActivity).pair(code)
+                    if (result.contains("\"ok\":true")) {
+                        this@MainActivity.getSharedPreferences("omb_pairing", android.content.Context.MODE_PRIVATE)
+                            .edit().putBoolean("paired", true).apply()
+                    }
+                    result
                 } catch (e: Exception) {
                     org.json.JSONObject().put("error", e.toString()).toString()
                 }

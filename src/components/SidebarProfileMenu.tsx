@@ -39,7 +39,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { ShortcutHint } from "./ShortcutHint";
 import { useSidebarPhoneStatus } from "./SidebarPhoneButton";
 import { api, useStore, type Action } from "@/state/store";
-import { androidBridge } from "@/lib/android-bridge";
+import { androidBridge, type AndroidBridge } from "@/lib/android-bridge";
 import { startAndroidUpdate } from "@/lib/android-update";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
 import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
@@ -65,6 +65,25 @@ import {
   type PhoneDestination,
   type PhonePairingAccess,
 } from "@/lib/phone-pairing";
+
+export function pairPhoneAction(
+  bridge: Pick<AndroidBridge, "pairStatusJson" | "pairDeviceJson">,
+  prompt: (message: string) => string | null,
+  alert: (message: string) => void,
+  confirm: (message: string) => boolean = () => false,
+): void {
+  let paired = false;
+  try {
+    paired = JSON.parse(bridge.pairStatusJson?.() ?? "{}").paired === true;
+  } catch {
+    paired = false;
+  }
+  if (paired && !confirm("Already paired with this device. To revoke the authorization, open Settings > Wireless debugging > Paired devices > Forget. Pair again anyway?")) {
+    return;
+  }
+  const code = prompt("Pairing code from Settings > Wireless debugging (open 'Pair device with pairing code' for a fresh code)");
+  if (code && bridge.pairDeviceJson) alert(bridge.pairDeviceJson(code));
+}
 
 export function profileInitials(profile?: { name?: string; email?: string }): string {
   const name = profile?.name?.trim();
@@ -626,10 +645,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       label: "Pair phone control",
       subtitle: "Enter the 6-digit wireless debugging code",
       icon: <Smartphone size={18} />,
-      onSelect: () => {
-        const code = window.prompt("Pairing code from Settings > Wireless debugging");
-        if (code && phoneBridge.pairDeviceJson) window.alert(phoneBridge.pairDeviceJson(code));
-      },
+      onSelect: () => pairPhoneAction(phoneBridge, (m) => window.prompt(m), (m) => window.alert(m), (m) => window.confirm(m)),
     }, {
       key: "stop-background-phone",
       label: "Stop background phone",

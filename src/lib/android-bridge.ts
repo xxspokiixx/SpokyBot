@@ -21,6 +21,8 @@ export interface AndroidBridge {
   backgroundWake?(): string;
   backgroundDisplayIdJson?(): string;
   backgroundInputJson?(json: string): string;
+  /** Reports whether this host's adb key is already authorized on loopback. */
+  pairStatusJson?(): string;
   pairDeviceJson?(code: string): string;
   backgroundStopJson?(): string;
   backgroundShellSizedJson?(width: number, height: number, dpi: number): string;

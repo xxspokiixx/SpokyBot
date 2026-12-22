@@ -26,7 +26,7 @@ class AdbPairing(private val context: Context) {
 
     fun pair(code: String): String {
         if (!code.matches(Regex("\\d{6}"))) return "{\"error\":\"Enter the 6-digit pairing code\"}"
-        val endpoint = discover() ?: return "{\"error\":\"Pairing server not found. Turn on Wireless debugging and open 'Pair device with pairing code'.\"}"
+        val endpoint = discover() ?: return "{\"error\":\"Pairing server not found. Open Settings > Wireless debugging > 'Pair device with pairing code' and enter the fresh 6-digit code (codes are single-use).\"}"
         var stage = "setup"
         return try {
             val keyStore = KeyStore.getInstance("PKCS12").apply {
