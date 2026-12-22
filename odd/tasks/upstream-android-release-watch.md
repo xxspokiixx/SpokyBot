@@ -15,7 +15,7 @@ Objective: daily 12 PM PT check of upstream OpenMausBot releases, Android/standa
 - T1 · S4 · inline · done (RED/GREEN) · `scripts/upstream-android-watch.mjs` + `scripts/upstream-android-watch.test.mjs`; commit: ad8a791a20
 - T2 · S1-S3, S5 · inline · done · `.github/workflows/upstream-android-watch.yml`; commit: ad8a791a20
 - T3 · S1-S5 · inline · done · removed superseded local automation `aut_29f217e36001M9OXAMeTJmyscC`; commit: ad8a791a20
-- T4 · S4, S5 · inline · done (RED/GREEN) · resolve non-blocking review warnings (R1-2, R3-2, R3-3, R3-4, R4-2, R4-3, R4-4); commits: 08683972da, b91b5507af, final fix pending
+- T4 · S4, S5 · inline · done (RED/GREEN) · resolve non-blocking review warnings (R1-2, R3-2, R3-3, R3-4, R4-2, R4-3, R4-4); commits: 08683972da, b91b5507af, 0152c626d2
 
 ## Log
 
