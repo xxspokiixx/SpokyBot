@@ -73,24 +73,35 @@ jobs:
           Report concisely: upstream release, Android/standalone findings, applied changes with proof, commit/push/release outcome, skipped items and risks.
           EOF
           )
+          BEFORE_SHA=$(git rev-parse origin/main)
           opencode run --model opencode-go/hy4-flash --auto --archived --format json "$PROMPT"
+          git fetch origin main --quiet
+          echo "before_sha=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+          echo "after_sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
 
       - name: Check downstream Android APK workflow
         if: success() && steps.apply.outputs.completed == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          BEFORE_SHA: ${{ steps.apply.outputs.before_sha }}
+          AFTER_SHA: ${{ steps.apply.outputs.after_sha }}
         run: |
-          SHA=$(git rev-parse origin/main)
-          if ! git diff-tree --no-commit-id --name-only -r "$SHA" | grep -qE '^(android-test/|src/|server/|package\.json|pnpm-lock\.yaml|vite\.config\.ts|tsconfig.*\.json|scripts/(build-android-apk|prepare-android-assets|prepare-android-tools|prepare-browser|bundle-server|build-offline-rootfs))'; then
+          if [ "$BEFORE_SHA" = "$AFTER_SHA" ]; then
+            echo "No push from the agent; skipping downstream check"
+            exit 0
+          fi
+          if ! git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" | grep -qE '^(android-test/|src/|server/|package\.json|pnpm-lock\.yaml|vite\.config\.ts|tsconfig.*\.json|scripts/(build-android-apk|prepare-android-assets|prepare-android-tools|prepare-browser|bundle-server|build-offline-rootfs))'; then
             echo "No Android APK path changed; skipping downstream check"
             exit 0
           fi
           for attempt in 1 2 3 4 5 6; do
-            FOUND=$(gh run list --workflow=android-apk.yml --commit "$SHA" --json conclusion --limit 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).length>0?"yes":"no"))')
-            if [ "$FOUND" = "yes" ]; then exit 0; fi
+            if gh run list --workflow=android-apk.yml --commit "$AFTER_SHA" --json conclusion --limit 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0];process.exit(r && !["failure","cancelled","timed_out","action_required"].includes(r.conclusion)?0:1)})'; then
+              exit 0
+            fi
             sleep 5
           done
-          echo "::warning::No Android APK workflow run found for commit $SHA; check the Android APK workflow"
+          echo "::error::No successful Android APK workflow run for commit $AFTER_SHA"
+          exit 1
 
       - name: Record completed release
         if: success() && steps.check.outputs.new_release == 'true' && steps.apply.outputs.completed == 'true'
@@ -98,17 +109,18 @@ jobs:
           TAG: ${{ steps.check.outputs.tag }}
         run: |
           for attempt in 1 2 3; do
-            if git fetch origin main --quiet && git rebase origin/main; then
+            git fetch origin main --quiet
+            if git show "origin/main:.github/upstream-android-watch-state.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.exit(JSON.parse(s).lastCompletedTag===process.env.TAG?0:1)}catch{process.exit(1)}})'; then
+              echo "Release already recorded on origin/main"
+              exit 0
+            fi
+            if git rebase origin/main; then
               node scripts/upstream-android-watch.mjs record --tag "$TAG"
-              if git diff --quiet -- .github/upstream-android-watch-state.json; then
-                echo "Release already recorded"
-                exit 0
-              fi
               git add .github/upstream-android-watch-state.json
               if git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: record upstream Android watch ${TAG}" --quiet && git push origin main --quiet; then
                 exit 0
               fi
-              git rebase origin/main --quiet || true
+              git reset --hard HEAD~1
             fi
             sleep $((attempt * 2))
           done
