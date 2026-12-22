@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: upstream-android-watch
@@ -25,7 +26,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.RELEASES_PAT }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-node@v4
         with:
@@ -56,7 +57,7 @@ jobs:
         if: steps.check.outputs.new_release == 'true'
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
           PREV_TAG: ${{ steps.check.outputs.prev }}
           UPSTREAM_URL: ${{ steps.check.outputs.url }}
@@ -79,10 +80,10 @@ jobs:
           echo "before_sha=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
           echo "after_sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
 
-      - name: Check downstream Android APK workflow
+      - name: Dispatch and check downstream Android APK workflow
         if: success() && steps.apply.outputs.completed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BEFORE_SHA: ${{ steps.apply.outputs.before_sha }}
           AFTER_SHA: ${{ steps.apply.outputs.after_sha }}
         run: |
@@ -94,6 +95,7 @@ jobs:
             echo "No Android APK path changed; skipping downstream check"
             exit 0
           fi
+          gh workflow run android-apk.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$AFTER_SHA"
           for attempt in 1 2 3 4 5 6; do
             if gh run list --workflow=android-apk.yml --commit "$AFTER_SHA" --json conclusion --limit 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0];process.exit(r && !["failure","cancelled","timed_out","action_required"].includes(r.conclusion)?0:1)})'; then
               exit 0
