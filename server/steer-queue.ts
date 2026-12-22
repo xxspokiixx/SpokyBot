@@ -201,41 +201,48 @@ export function drainSteeredMessages(
     if (rest.length > 0) queues.set(threadId, { botId: entry.botId, items: rest });
     else queues.delete(threadId);
     changed();
-    const appended: Message[] = [];
-    for (const item of group) {
-      const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
-      appended.push(
-        recorded ?? store.appendMessage(threadId, {
-          role: "user",
-          kind: "text",
-          text: item.text,
-          replyToId: item.replyToId,
-          sendId: item.sendId,
-          ...(item.dataContext ? { dataContext: item.dataContext } : {}),
-          queueId: item.messageId,
-          peerAsk: item.peerAsk,
-          sender: item.sender,
-          ...spokenLineFields(item.via, item.callId),
-          ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-          ...(item.relay ? { relay: item.relay } : {}),
-          ...(item.reaction ? { reaction: item.reaction } : {}),
-        }),
+    let running: void | Promise<void>;
+    try {
+      const appended: Message[] = [];
+      for (const item of group) {
+        const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
+        appended.push(
+          recorded ?? store.appendMessage(threadId, {
+            role: "user",
+            kind: "text",
+            text: item.text,
+            replyToId: item.replyToId,
+            sendId: item.sendId,
+            ...(item.dataContext ? { dataContext: item.dataContext } : {}),
+            queueId: item.messageId,
+            peerAsk: item.peerAsk,
+            sender: item.sender,
+            ...spokenLineFields(item.via, item.callId),
+            ...(item.fromApp ? { fromApp: item.fromApp } : {}),
+            ...(item.relay ? { relay: item.relay } : {}),
+            ...(item.reaction ? { reaction: item.reaction } : {}),
+          }),
+        );
+      }
+      const last = appended.at(-1);
+      if (!last) continue;
+      // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
+      const prompt = group.map((item) => item.prompt).join("\n\n");
+      running = run(
+        entry.botId,
+        threadId,
+        prompt,
+        last,
+        appended.map((message) => message.id),
+        // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
+        group.some((item) => item.unattended === true),
+        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin },
       );
+    } catch (error) {
+      console.warn("steer-queue: queued dispatch threw", error);
+      settleChatFollowups(ids, "interrupted");
+      continue;
     }
-    const last = appended.at(-1);
-    if (!last) continue;
-    // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
-    const prompt = group.map((item) => item.prompt).join("\n\n");
-    const running = run(
-      entry.botId,
-      threadId,
-      prompt,
-      last,
-      appended.map((message) => message.id),
-      // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
-      group.some((item) => item.unattended === true),
-      { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin },
-    );
     void Promise.resolve(running).then(
       () => settleChatFollowups(ids, null),
       () => settleChatFollowups(ids, "interrupted"),
