@@ -39,7 +39,13 @@ jobs:
       - name: Check for a new upstream release
         id: check
         if: github.event_name != 'schedule' || steps.guard.outputs.should_run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/upstream-android-watch.mjs check
+
+      - name: Report check failure
+        if: failure() && steps.check.outcome == 'failure'
+        run: echo "::error::Upstream release check failed; see the check step logs for API status or state errors."
 
       - name: Install OpenCode CLI
         if: steps.check.outputs.new_release == 'true'
@@ -67,20 +73,47 @@ jobs:
           Report concisely: upstream release, Android/standalone findings, applied changes with proof, commit/push/release outcome, skipped items and risks.
           EOF
           )
+          BEFORE=$(git rev-parse origin/main)
           opencode run --model opencode-go/hy4-flash --auto --archived --format json "$PROMPT"
+          git fetch origin main --quiet
+          AFTER=$(git rev-parse origin/main)
+          if [ "$BEFORE" != "$AFTER" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; else echo "changed=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Verify Android APK workflow started
+        if: success() && steps.apply.outputs.completed == 'true' && steps.apply.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+        run: |
+          SHA=$(git rev-parse origin/main)
+          for attempt in 1 2 3 4 5 6; do
+            if gh run list --workflow=android-apk.yml --commit "$SHA" --json conclusion --limit 1 | grep -q '\['; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::No Android APK workflow run found for pushed commit $SHA"
+          exit 1
 
       - name: Record completed release
         if: success() && steps.check.outputs.new_release == 'true' && steps.apply.outputs.completed == 'true'
         env:
           TAG: ${{ steps.check.outputs.tag }}
         run: |
-          git fetch origin main
-          git rebase origin/main
-          node scripts/upstream-android-watch.mjs record --tag "$TAG"
-          if git diff --quiet -- .github/upstream-android-watch-state.json; then
-            echo "Release already recorded"
-            exit 0
-          fi
-          git add .github/upstream-android-watch-state.json
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: record upstream Android watch ${TAG}"
-          git push origin main
+          for attempt in 1 2 3; do
+            git fetch origin main --quiet
+            git rebase origin/main
+            node scripts/upstream-android-watch.mjs record --tag "$TAG"
+            if git diff --quiet -- .github/upstream-android-watch-state.json; then
+              echo "Release already recorded"
+              exit 0
+            fi
+            git add .github/upstream-android-watch-state.json
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: record upstream Android watch ${TAG}" --quiet
+            if git push origin main --quiet; then
+              exit 0
+            fi
+            git reset --hard HEAD~1
+            sleep $((attempt * 2))
+          done
+          echo "::error::Could not record upstream release ${TAG} after 3 attempts"
+          exit 1

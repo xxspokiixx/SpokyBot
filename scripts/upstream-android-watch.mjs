@@ -14,20 +14,58 @@ export function isNoonPacific(date = new Date()) {
   return hour === '12';
 }
 
+export function validateTag(tag) {
+  if (typeof tag !== 'string' || !tag || /[\r\n]/.test(tag)) {
+    throw new Error('Unexpected upstream release tag');
+  }
+  return tag;
+}
+
 export function shouldProcessRelease(tag, state) {
   return Boolean(tag) && state?.lastCompletedTag !== tag;
 }
 
 async function readState() {
+  let raw;
   try {
-    return JSON.parse(await readFile(STATE_PATH, 'utf8'));
-  } catch {
-    return {};
+    raw = await readFile(STATE_PATH, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
   }
+  const state = JSON.parse(raw);
+  if (state && state.lastCompletedTag !== undefined) validateTag(state.lastCompletedTag);
+  return state ?? {};
+}
+
+async function fetchLatestRelease() {
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'SpokyBot-upstream-watch' };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(RELEASES_URL, { headers, signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) {
+        lastError = new Error(`GitHub releases API returned ${response.status}`);
+        if (![403, 429, 500, 502, 503, 504].includes(response.status)) throw lastError;
+      } else {
+        const payload = await response.json();
+        if (!Array.isArray(payload)) throw new Error('Unexpected releases API payload');
+        return payload[0];
+      }
+    } catch (error) {
+      if (error.name === 'TimeoutError' || error instanceof TypeError) lastError = error;
+      else throw error;
+    }
+    if (attempt < 2) await new Promise((done) => setTimeout(done, 1000 * (attempt + 1)));
+  }
+  throw lastError;
 }
 
 async function output(values) {
-  const lines = Object.entries(values).map(([key, value]) => `${key}=${value ?? ''}`);
+  const lines = Object.entries(values).map(
+    ([key, value]) => `${key}=${String(value ?? '').replace(/[\r\n]/g, '')}`,
+  );
   if (process.env.GITHUB_OUTPUT) {
     await appendFile(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`);
   } else {
@@ -35,7 +73,7 @@ async function output(values) {
   }
 }
 
-async function main() {
+export async function main() {
   const [command, ...args] = process.argv.slice(2);
 
   if (command === 'guard') {
@@ -45,15 +83,8 @@ async function main() {
   }
 
   if (command === 'check') {
-    const response = await fetch(RELEASES_URL, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SpokyBot-upstream-watch' },
-    });
-    if (!response.ok) throw new Error(`GitHub releases API returned ${response.status}`);
-    const [release] = await response.json();
-    const tag = release?.tag_name;
-    if (typeof tag !== 'string' || /[\r\n]/.test(tag)) {
-      throw new Error('Unexpected upstream release tag');
-    }
+    const release = await fetchLatestRelease();
+    const tag = validateTag(release?.tag_name);
     const state = await readState();
     const isNew = shouldProcessRelease(tag, state);
     await output({
@@ -66,8 +97,9 @@ async function main() {
   }
 
   if (command === 'record') {
-    const tag = args[args.indexOf('--tag') + 1];
-    if (!tag || args.indexOf('--tag') < 0) throw new Error('record requires --tag <tag>');
+    const tagIndex = args.indexOf('--tag');
+    if (tagIndex < 0) throw new Error('record requires --tag <tag>');
+    const tag = validateTag(args[tagIndex + 1]);
     const state = { lastCompletedTag: tag, completedAt: new Date().toISOString() };
     await writeFile(STATE_PATH, `${JSON.stringify(state, null, 2)}\n`);
     return;
