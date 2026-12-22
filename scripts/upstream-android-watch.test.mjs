@@ -11,6 +11,7 @@ const originalCwd = process.cwd();
 let tempDir;
 let originalFetch;
 let originalOutput;
+let originalToken;
 
 test.beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'omb-watch-'));
@@ -18,13 +19,17 @@ test.beforeEach(async () => {
   await mkdir('.github');
   originalFetch = globalThis.fetch;
   originalOutput = process.env.GITHUB_OUTPUT;
+  originalToken = process.env.GITHUB_TOKEN;
   process.env.GITHUB_OUTPUT = join(tempDir, 'github_output');
+  delete process.env.GITHUB_TOKEN;
 });
 
 test.afterEach(async () => {
   globalThis.fetch = originalFetch;
   if (originalOutput === undefined) delete process.env.GITHUB_OUTPUT;
   else process.env.GITHUB_OUTPUT = originalOutput;
+  if (originalToken === undefined) delete process.env.GITHUB_TOKEN;
+  else process.env.GITHUB_TOKEN = originalToken;
   process.chdir(originalCwd);
   await rm(tempDir, { recursive: true, force: true });
 });
@@ -136,4 +141,30 @@ test('record validates --tag before writing state', async () => {
   await assert.rejects(() => run('record'), /requires --tag/);
   await assert.rejects(() => run('record', '--tag', 'bad\ntag'), /Unexpected upstream release tag/);
   await assert.rejects(() => readFile('.github/upstream-android-watch-state.json', 'utf8'));
+});
+
+test('check exhausts retries and rejects empty release arrays', async () => {
+  const exhausted = stubRelease({ tag_name: 'v3' }, 503);
+  await assert.rejects(() => run('check'), /503/);
+  assert.equal(exhausted(), 3);
+
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [] });
+  await assert.rejects(() => run('check'), /Unexpected upstream release tag/);
+});
+
+test('check retries TimeoutError and sends Authorization when GITHUB_TOKEN is set', async () => {
+  process.env.GITHUB_TOKEN = 'test-token';
+  let calls = 0;
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    calls++;
+    if (calls === 1) {
+      const error = new Error('timed out');
+      error.name = 'TimeoutError';
+      throw error;
+    }
+    return { ok: true, status: 200, json: async () => [{ tag_name: 'v4', html_url: 'https://example.test/v4' }] };
+  };
+  assert.equal((await run('check')).tag, 'v4');
+  assert.equal(calls, 2);
 });
