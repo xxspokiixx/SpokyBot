@@ -29,8 +29,8 @@ import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS, type CodeBlockProps } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 
-const mermaidCache = new Map<string, string>();
-const MERMAID_CACHE_MAX = 50;
+import { mermaidCache, rememberDiagram } from "./diagram-cache";
+export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
 // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
 let mermaidRenderId = 0;
 const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
@@ -222,11 +222,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       })
       .then((out) => {
         if (!alive) return;
-        if (mermaidCache.size >= MERMAID_CACHE_MAX) {
-          const first = mermaidCache.keys().next().value;
-          if (first) mermaidCache.delete(first);
-        }
-        mermaidCache.set(key, out.svg);
+        rememberDiagram(key, out.svg);
         setSvg(out.svg);
         setError(null);
       })
