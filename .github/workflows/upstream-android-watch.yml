@@ -1,0 +1,86 @@
+# Daily 12 PM PT watch of milind-soni/OpenMausBot releases for the standalone Android app.
+# Two UTC slots cover PST (20:00Z) and PDT (19:00Z); the noon guard picks the right one.
+name: Upstream Android release watch
+
+on:
+  schedule:
+    - cron: "0 19 * * *"
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-android-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Compare upstream release and ship Android improvements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASES_PAT }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check noon Pacific time
+        id: guard
+        if: github.event_name == 'schedule'
+        run: node scripts/upstream-android-watch.mjs guard
+
+      - name: Check for a new upstream release
+        id: check
+        if: github.event_name != 'schedule' || steps.guard.outputs.should_run == 'true'
+        run: node scripts/upstream-android-watch.mjs check
+
+      - name: Install OpenCode CLI
+        if: steps.check.outputs.new_release == 'true'
+        run: npm install -g @opencode/cli@2.6.7
+
+      - name: Compare and apply proven Android improvements
+        id: apply
+        if: steps.check.outputs.new_release == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+          PREV_TAG: ${{ steps.check.outputs.prev }}
+          UPSTREAM_URL: ${{ steps.check.outputs.url }}
+        run: |
+          PROMPT=$(cat <<'EOF'
+          Compare the new upstream release of milind-soni/OpenMausBot against this repository, ONLY for Android and what is useful to our standalone app, then apply proven improvements, commit, push and release.
+          The upstream tag, previous completed tag and release URL are in UPSTREAM_TAG, PREV_TAG and UPSTREAM_URL.
+
+          1. Fetch upstream and inspect the release notes and diff between PREV_TAG and UPSTREAM_TAG (remote `upstream` = https://github.com/milind-soni/OpenMausBot.git).
+          2. Consider ONLY Android / standalone-app relevance: android-test/, server/ and src/ code bundled into the Android app, scripts/build-android-apk.mjs, scripts/prepare-android-assets.mjs, scripts/prepare-android-tools.mjs, scripts/bundle-server.mjs, and Android runtime assets. Ignore desktop/Electron/Windows/macOS/cloud/enterprise-only changes unless they affect the Android standalone build or its bundled server/UI.
+          3. Port ONLY concrete improvements proven by tests. Follow AGENTS.md and docs/verification/README.md; if server or conversation behavior changes, verify with an isolated fixture, never against a live app or user data. Run the relevant tests. No speculative ports, refactors, or unrequested features.
+          4. If proven Android/standalone improvements exist: commit with Conventional Commit messages (no Co-Authored-By or AI attribution), stage specific files only, never commit secrets or .github/upstream-android-watch-state.json. Push to origin main; pushing to main triggers .github/workflows/android-apk.yml, which builds the Android APK and creates/updates the GitHub Release with the APK asset. Do not create a competing release by hand. Verify the push and report the resulting commit and release.
+          5. If nothing applies cleanly or verification fails: make NO commit, NO push, NO release, and exit 1 so no state is recorded. Only after pushing proven improvements or confirming with passing checks that nothing applies cleanly, append "completed=true" to "$GITHUB_OUTPUT" and exit 0. Report the upstream release, what you compared, why nothing was applied, and any failed or skipped checks.
+          Report concisely: upstream release, Android/standalone findings, applied changes with proof, commit/push/release outcome, skipped items and risks.
+          EOF
+          )
+          opencode run --model opencode-go/hy4-flash --auto --archived --format json "$PROMPT"
+
+      - name: Record completed release
+        if: success() && steps.check.outputs.new_release == 'true' && steps.apply.outputs.completed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          git fetch origin main
+          git rebase origin/main
+          node scripts/upstream-android-watch.mjs record --tag "$TAG"
+          if git diff --quiet -- .github/upstream-android-watch-state.json; then
+            echo "Release already recorded"
+            exit 0
+          fi
+          git add .github/upstream-android-watch-state.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: record upstream Android watch ${TAG}"
+          git push origin main
