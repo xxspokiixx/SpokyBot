@@ -34,8 +34,11 @@ async function readState() {
     throw error;
   }
   const state = JSON.parse(raw);
-  if (state && state.lastCompletedTag !== undefined) validateTag(state.lastCompletedTag);
-  return state ?? {};
+  if (state === null || typeof state !== 'object' || Array.isArray(state)) {
+    throw new Error('Invalid watch state');
+  }
+  if (state.lastCompletedTag !== undefined) validateTag(state.lastCompletedTag);
+  return state;
 }
 
 async function fetchLatestRelease() {

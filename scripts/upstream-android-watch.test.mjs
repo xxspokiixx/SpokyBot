@@ -132,6 +132,12 @@ test('check fails closed on corrupt state and malformed upstream tags', async ()
   stubRelease({ tag_name: 'v2', html_url: 'https://example.test/v2' });
   await assert.rejects(() => run('check'), /JSON|Unexpected token/);
 
+  for (const body of ['null', '[]', '"v1"']) {
+    await writeFile('.github/upstream-android-watch-state.json', body, 'utf8');
+    stubRelease({ tag_name: 'v2', html_url: 'https://example.test/v2' });
+    await assert.rejects(() => run('check'), /Invalid watch state/);
+  }
+
   await rm('.github/upstream-android-watch-state.json');
   stubRelease({ tag_name: 'v2\r\nnew_release=true', html_url: 'https://example.test/v2' });
   await assert.rejects(() => run('check'), /Unexpected upstream release tag/);
