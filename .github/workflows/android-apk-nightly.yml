@@ -1,0 +1,152 @@
+name: Android APK Nightly
+
+on:
+  push:
+    branches:
+      - nightly
+    paths:
+      - 'android-test/**'
+      - 'scripts/build-android-apk.mjs'
+      - 'scripts/prepare-android-assets.mjs'
+      - 'scripts/prepare-android-tools.mjs'
+      - 'scripts/prepare-browser.mjs'
+      - 'scripts/bundle-server.mjs'
+      - 'scripts/build-offline-rootfs.py'
+      - 'src/**'
+      - 'server/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'vite.config.ts'
+      - 'tsconfig*.json'
+      - '.github/workflows/android-apk-nightly.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit/tag/branch to build (defaults to nightly)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-nightly:
+    name: Build Android APK (Nightly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: true
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: latest
+          packages: platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.1.12297006
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            python3 \
+            python3-pip \
+            python3-venv \
+            wget \
+            unzip
+
+      - name: Install pnpm dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Set the build number
+        id: version
+        run: |
+          node scripts/stamp-android-version.mjs
+          echo "nightly_tag=nightly-v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Label APK as SpokyBot Nightly
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android-test/app/src/main/res/values/strings.xml")
+          text = p.read_text(encoding="utf-8")
+          for key in (
+              "app_label",
+              "apps_service_label",
+              "boot_title",
+              "notif_title",
+              "notif_channel",
+              "notif_ready",
+              "notif_stopped",
+              "notif_failed",
+          ):
+              old = f'<string name="{key}">'
+              if old in text:
+                  start = text.index(old) + len(old)
+                  end = text.index("</string>", start)
+                  value = text[start:end]
+                  if "SpokyBot Nightly" not in value:
+                      text = text[:start] + value.replace("SpokyBot", "SpokyBot Nightly", 1) + text[end:]
+          p.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Build web UI and server
+        run: pnpm build
+
+      - name: Bundle server
+        run: pnpm build:server
+
+      - name: Prepare Android assets
+        run: node android-test/prepare-android-assets.mjs
+        env:
+          OMB_TEST_BRAND: "SpokyBot Nightly"
+
+      - name: Build Android Nightly APK
+        run: |
+          cd android-test
+          chmod +x gradlew
+          ./gradlew assembleDebug -PappIdSuffix=.nightly
+
+      - name: Verify and name APK
+        id: verify
+        run: |
+          SRC_APK="android-test/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "::error::APK not found at $SRC_APK"
+            exit 1
+          fi
+          DEST_APK="android-test/app/build/outputs/apk/debug/SpokyBot-Nightly-${{ steps.version.outputs.version }}.apk"
+          cp "$SRC_APK" "$DEST_APK"
+          echo "apk_path=$DEST_APK" >> "$GITHUB_OUTPUT"
+          SIZE=$(stat -c%s "$DEST_APK")
+          echo "Nightly APK size: $((SIZE / 1024 / 1024)) MB"
+
+      - name: Create or update nightly prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.nightly_tag }}
+          target_commitish: nightly
+          name: SpokyBot Nightly ${{ steps.version.outputs.version }}
+          draft: false
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          files: |
+            ${{ steps.verify.outputs.apk_path }}

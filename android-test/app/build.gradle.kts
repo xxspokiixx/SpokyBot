@@ -8,6 +8,7 @@ android {
 
     defaultConfig {
         applicationId = "com.openmausbot.test"
+        applicationIdSuffix = (project.findProperty("appIdSuffix") as String?) ?: ""
         minSdk = 26
         // targetSdk 28 on purpose: 29+ domains deny execve() of files in the app's
         // own data directory, which the proot'ed Linux environment (binaries inside
