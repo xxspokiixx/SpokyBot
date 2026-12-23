@@ -51,7 +51,7 @@ class NodeHostService : Service() {
         instance = this
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         createChannel()
-        FloatingBubbles.instance = FloatingBubbles(applicationContext)
+        if (FloatingBubbles.instance == null) FloatingBubbles.instance = FloatingBubbles(applicationContext)
         scope.launch {
             while (isActive) {
                 runCatching {
@@ -63,11 +63,21 @@ class NodeHostService : Service() {
                             val items = org.json.JSONObject(response.body).optJSONArray("notifications") ?: org.json.JSONArray()
                             val botsResponse = http("GET", URL("$BASE_URL/api/bots"),
                                 headers = mapOf("Cookie" to cookie), timeoutMs = 3000)
-                            val ids = if (botsResponse?.status == 200) {
-                                val list = org.json.JSONObject(botsResponse.body).optJSONArray("bots") ?: org.json.JSONArray()
-                                (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("id")?.takeIf { s -> s.isNotBlank() } }.toSet()
+                            val botList = if (botsResponse?.status == 200) {
+                                org.json.JSONObject(botsResponse.body).optJSONArray("bots") ?: org.json.JSONArray()
                             } else null
-                            FloatingBubbles.instance?.syncUnread(items, ids)
+                            val ids = botList?.let { list ->
+                                (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("id")?.takeIf { s -> s.isNotBlank() } }.toSet()
+                            }
+                            val avatars = botList?.let { list ->
+                                (0 until list.length()).mapNotNull { index ->
+                                    val row = list.optJSONObject(index) ?: return@mapNotNull null
+                                    val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                    val url = row.optString("avatarUrl").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                    id to url
+                                }.toMap()
+                            } ?: emptyMap()
+                            FloatingBubbles.instance?.syncUnread(items, ids, avatars)
                         }
                     }
                 }

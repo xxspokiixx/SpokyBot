@@ -285,6 +285,16 @@ class MainActivity : Activity() {
                 }
 
                 @android.webkit.JavascriptInterface
+                fun setBotAvatars(json: String) {
+                    runCatching {
+                        val obj = org.json.JSONObject(json)
+                        val map = HashMap<String, String>()
+                        for (key in obj.keys()) obj.optString(key).takeIf { it.isNotBlank() }?.let { map[key] = it }
+                        FloatingBubbles.instance?.setBotFaces(map)
+                    }
+                }
+
+                @android.webkit.JavascriptInterface
                 fun setSkin(skin: String) {
                     if (skin.isNotBlank()) {
                         getSharedPreferences("floating-bubbles", Context.MODE_PRIVATE)

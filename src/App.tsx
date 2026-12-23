@@ -25,6 +25,7 @@ import {
 import { CloudEngineSignIn, CloudIntent, CloudWelcome, GroupView, NoEngines, WebPanelPage } from "@/components/lazy-views";
 import { LazyAppNotices, LazyFirstConversationTour, LazyGuidedTour, LazyMausBotWelcome } from "@/components/lazy-overlays";
 import { FloatingChat, isFloatingChat } from "@/components/FloatingChat";
+import { publishAndroidAvatars } from "@/lib/android-avatars";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useRoomPanelShown } from "@/lib/room-panel";
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupSettings";
@@ -142,6 +143,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch("section" in request ? { type: "toggleAppSettings", open: true, section: request.section } : { type: "togglePlugins", open: true, surface: request.surface });
   }, [dispatch]);
   useExternalChatLinks(state, dispatch);
+  useEffect(() => {
+    if (!state.hydrated || !state.bots.length) return;
+    const timer = setTimeout(() => void publishAndroidAvatars(), 400);
+    return () => clearTimeout(timer);
+  }, [state.hydrated, state.bots.length]);
   usePresence(state, dispatch);
   const [drawerOpen, setDrawerOpen] = useState(false);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language));

@@ -40,11 +40,20 @@ import java.net.URL
 
 /** Messenger-style floating bot hub, vertical dock and single-bot chat window.
  * Owned by the foreground service so it survives MainActivity going away. */
-class FloatingBubbles(private val appContext: Context) {
+class FloatingBubbles(
+    private val appContext: Context,
+    internal val windowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+) {
 
     private data class BotState(val id: String, var name: String, var avatarUrl: String?, var threadId: String)
 
-    private val context = appContext.applicationContext
+    // TYPE_ACCESSIBILITY_OVERLAY needs the AccessibilityService's own window token, not the
+    // application context's; application context is fine for TYPE_APPLICATION_OVERLAY.
+    private val context = if (windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+        appContext
+    } else {
+        appContext.applicationContext
+    }
     private val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val prefs = context.getSharedPreferences("floating-bubbles", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
@@ -53,6 +62,7 @@ class FloatingBubbles(private val appContext: Context) {
     private val unread = LinkedHashSet<String>()
     private val notificationRows = LinkedHashMap<String, JSONObject>()
     private val avatars = HashMap<String, Bitmap?>()
+    private val botFaces = HashMap<String, Bitmap>()
 
     private var hub: FrameLayout? = null
     private var dock: View? = null
@@ -76,7 +86,8 @@ class FloatingBubbles(private val appContext: Context) {
         get() = (context.resources.configuration.screenWidthDp * context.resources.displayMetrics.density).toInt()
     private val screenHeight: Int
         get() = (context.resources.configuration.screenHeightDp * context.resources.displayMetrics.density).toInt()
-    private val canOverlay: Boolean get() = Settings.canDrawOverlays(context)
+    private val canOverlay: Boolean
+        get() = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY || Settings.canDrawOverlays(context)
 
     fun requestPermission(activity: MainActivity) {
         if (canOverlay) return
@@ -84,6 +95,23 @@ class FloatingBubbles(private val appContext: Context) {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")))
         }
     }
+
+    /** Exact bot faces rendered by the web UI (same SVG / custom avatar as the chats). */
+    fun setBotFaces(encoded: Map<String, String>) {
+        handler.post {
+            for ((botId, base64) in encoded) {
+                val bitmap = runCatching {
+                    val bytes = android.util.Base64.decode(base64.substringAfter(','), android.util.Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+                if (bitmap != null) botFaces[botId] = bitmap
+            }
+            if (hub != null) renderHub(bots.values.lastOrNull())
+            if (dockOpen) showDock()
+        }
+    }
+
+    private fun faceFor(botId: String, url: String?): Bitmap? = botFaces[botId] ?: avatars[url]
 
     /** Called from the WebView bridge when a bot message notification fires while the app is visible. */
     fun showForNotification(botId: String, threadId: String, avatarUrl: String, title: String, body: String): Boolean {
@@ -103,7 +131,7 @@ class FloatingBubbles(private val appContext: Context) {
     }
 
     /** Called from the foreground service's poll of /api/notifications, including while the app is closed. */
-    fun syncUnread(items: JSONArray, validBotIds: Set<String>? = null) {
+    fun syncUnread(items: JSONArray, validBotIds: Set<String>? = null, avatarUrls: Map<String, String> = emptyMap()) {
         handler.post {
             val nextUnread = LinkedHashSet<String>()
             val seenIds = HashSet<String>()
@@ -124,7 +152,7 @@ class FloatingBubbles(private val appContext: Context) {
                 }
                 val state = bots.getOrPut(botId) { BotState(botId, "", null, "") }
                 state.name = row.optString("botName").ifBlank { state.name.ifBlank { botId } }
-                state.avatarUrl = row.optString("avatarUrl").ifBlank { null } ?: state.avatarUrl
+                state.avatarUrl = avatarUrls[botId] ?: row.optString("avatarUrl").ifBlank { null } ?: state.avatarUrl
                 state.threadId = row.optString("threadId").ifBlank { state.threadId }
                 bots[botId] = state
                 newAvatar(botId, state.avatarUrl)
@@ -180,20 +208,17 @@ class FloatingBubbles(private val appContext: Context) {
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val radius = size / 2f
-        val image = source ?: runCatching {
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            context.resources.getDrawable(R.mipmap.ic_launcher, null).apply {
-                setBounds(0, 0, size, size)
-                draw(Canvas(bitmap))
-            }
-            bitmap
-        }.getOrNull()
-        if (image != null) {
-            paint.shader = BitmapShader(Bitmap.createScaledBitmap(image, size, size, true),
+        if (source != null) {
+            paint.shader = BitmapShader(Bitmap.createScaledBitmap(source, size, size, true),
                 Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             canvas.drawCircle(radius, radius, radius, paint)
         } else {
-            paint.color = Color.parseColor("#3b2f6b")
+            val colors = intArrayOf(
+                Color.parseColor("#6c4bd8"), Color.parseColor("#2f7d8f"),
+                Color.parseColor("#b3543c"), Color.parseColor("#4a7c4b"),
+                Color.parseColor("#8b4a86"), Color.parseColor("#b8862f"),
+            )
+            paint.color = colors[label.fold(0) { acc, c -> acc * 31 + c.code }.and(0x7fffffff) % colors.size]
             canvas.drawCircle(radius, radius, radius, paint)
             paint.color = Color.WHITE
             paint.textSize = size * 0.45f
@@ -231,8 +256,8 @@ class FloatingBubbles(private val appContext: Context) {
 
     private fun overlayParams(w: Int, h: Int, x: Int, y: Int, focusable: Boolean): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        return WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            (if (focusable) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        return WindowManager.LayoutParams(w, h, windowType,
             flags, android.graphics.PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             this.x = x
@@ -277,6 +302,7 @@ class FloatingBubbles(private val appContext: Context) {
                         prefs.edit().putInt("x", hubX).putInt("y", hubY).apply()
                         if (dockOpen) showDock()
                     } else {
+                        closeChat()
                         dockOpen = !dockOpen
                         if (dockOpen) showDock() else removeDock()
                     }
@@ -300,7 +326,7 @@ class FloatingBubbles(private val appContext: Context) {
         val fan = listOf(bots.values.elementAtOrNull(2), bots.values.elementAtOrNull(1), bots.values.elementAtOrNull(0))
         fan.forEachIndexed { index, state ->
             if (state == null) return@forEachIndexed
-            val view = avatarView(avatars[state.avatarUrl], 48, state.name, false)
+            val view = avatarView(faceFor(state.id, state.avatarUrl), 48, state.name, false)
             val offset = 3 - index
             view.layoutParams = FrameLayout.LayoutParams(dip(48), dip(48)).apply {
                 leftMargin = dip(10 + offset * 22)
@@ -308,7 +334,7 @@ class FloatingBubbles(private val appContext: Context) {
             }
             container.addView(view)
         }
-        val main = avatarView(avatars[newest?.avatarUrl], 86, newest?.name ?: "S", unread.isNotEmpty())
+        val main = avatarView(newest?.let { faceFor(it.id, it.avatarUrl) }, 86, newest?.name ?: "S", unread.isNotEmpty())
         main.layoutParams = FrameLayout.LayoutParams(dip(86), dip(86)).apply {
             leftMargin = dip(8); topMargin = dip(36)
         }
@@ -337,7 +363,7 @@ class FloatingBubbles(private val appContext: Context) {
         }
         val rows = bots.values.take(5)
         for (state in rows) {
-            val row = avatarView(avatars[state.avatarUrl], 58, state.name, state.id in unread).apply {
+            val row = avatarView(faceFor(state.id, state.avatarUrl), 58, state.name, state.id in unread).apply {
                 setOnClickListener { openChat(state.id, state.threadId) }
             }
             pill.addView(row, LinearLayout.LayoutParams(dip(62), dip(68)))
@@ -406,6 +432,16 @@ class FloatingBubbles(private val appContext: Context) {
             removeDock()
             closeChat()
             val view = buildChatWebView(botId, resolvedThread)
+            val shell = FrameLayout(context).apply {
+                addView(view, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                setOnTouchListener { _, event ->
+                    if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                        closeChat()
+                        true
+                    } else false
+                }
+            }
             chatWebView = view
             val width = (screenWidth - dip(150)).coerceAtMost(dip(820)).coerceAtLeast(dip(320))
             val height = (screenHeight - dip(180)).coerceAtMost(dip(1320)).coerceAtLeast(dip(400))
@@ -414,8 +450,8 @@ class FloatingBubbles(private val appContext: Context) {
             val x = if (onRight) (hx - width - dip(10)).coerceAtLeast(dip(8))
                     else (hx + dip(150) + dip(10)).coerceAtMost((screenWidth - width - dip(8)).coerceAtLeast(0))
             val y = (hy - dip(120)).coerceIn(dip(12), (screenHeight - height - dip(12)).coerceAtLeast(0))
-            chat = view
-            runCatching { manager.addView(view, overlayParams(width, height, x, y, focusable = true)) }
+            chat = shell
+            runCatching { manager.addView(shell, overlayParams(width, height, x, y, focusable = true)) }
             markThreadRead(resolvedThread, botId)
         }
     }

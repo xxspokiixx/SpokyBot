@@ -12,6 +12,7 @@ export interface AndroidBridge {
   notifyWithBot?(title: string, body: string, silent: boolean, botId: string, threadId: string, avatarUrl: string): void;
   openFullApp?(botId: string, threadId: string): void;
   setSkin?(skin: string): void;
+  setBotAvatars?(json: string): void;
   openExternal(url: string): void;
   download(url: string, filename: string, mimeType: string): void;
   downloadBase64(filename: string, mimeType: string, base64: string): void;
