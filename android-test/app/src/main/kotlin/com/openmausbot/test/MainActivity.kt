@@ -103,6 +103,7 @@ class MainActivity : Activity() {
         }
         registerReceiver(updateReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
         cleanupUpdateApks()
+        Handler(Looper.getMainLooper()).postDelayed({ FloatingBubbles.instance?.ensureAccessibility(this) }, 800)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         statusJob = scope?.launch {
             NodeState.status.collect { status -> render(status) }
@@ -275,7 +276,12 @@ class MainActivity : Activity() {
 
                 @android.webkit.JavascriptInterface
                 fun notifyWithBot(title: String, body: String, silent: Boolean, botId: String, threadId: String, avatarUrl: String) {
-                    if (botId.isNotBlank() && FloatingBubbles.instance?.showForNotification(botId, threadId, avatarUrl, title, body) == true) return
+                    val bubbles = FloatingBubbles.instance
+                    if (bubbles?.isAccessibilityEnabled() == true) {
+                        if (botId.isNotBlank() && bubbles.showForNotification(botId, threadId, avatarUrl, title, body)) return
+                    } else {
+                        runOnUiThread { bubbles?.ensureAccessibility(this@MainActivity) }
+                    }
                     postBotNotification(title, body, silent)
                 }
 

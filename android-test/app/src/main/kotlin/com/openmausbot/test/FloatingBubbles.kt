@@ -65,6 +65,8 @@ class FloatingBubbles(
     private val botFaces = HashMap<String, Bitmap>()
 
     private var hub: FrameLayout? = null
+    private var trash: View? = null
+    private var overTrash = false
     private var dock: View? = null
     private var chat: View? = null
     private var chatWebView: WebView? = null
@@ -87,13 +89,28 @@ class FloatingBubbles(
     private val screenHeight: Int
         get() = (context.resources.configuration.screenHeightDp * context.resources.displayMetrics.density).toInt()
     private val canOverlay: Boolean
-        get() = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY || Settings.canDrawOverlays(context)
+        get() = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && isAccessibilityEnabled()
 
-    fun requestPermission(activity: MainActivity) {
-        if (canOverlay) return
-        runCatching {
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")))
-        }
+    fun isAccessibilityEnabled(): Boolean {
+        val enabled = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        }.getOrDefault("")
+        val shortName = "${context.packageName}/.${DeviceAppsService::class.java.simpleName}"
+        val fullName = "${context.packageName}/${DeviceAppsService::class.java.name}"
+        return enabled.split(':').any { it.equals(shortName, ignoreCase = true) || it.equals(fullName, ignoreCase = true) }
+    }
+
+    /** Bubbles need the accessibility overlay to keep taps aligned when the display rotation is overridden. */
+    fun ensureAccessibility(activity: MainActivity) {
+        if (isAccessibilityEnabled()) return
+        android.app.AlertDialog.Builder(activity)
+            .setTitle("Enable SpokyBot accessibility")
+            .setMessage("Floating bubbles need SpokyBot's accessibility service active so taps stay aligned with the screen when the tablet rotates.")
+            .setPositiveButton("Open settings") { _, _ ->
+                runCatching { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     /** Exact bot faces rendered by the web UI (same SVG / custom avatar as the chats). */
@@ -271,6 +288,38 @@ class FloatingBubbles(
         return x to y
     }
 
+    private fun trashBounds(): Rect {
+        val size = dip(112)
+        return Rect((screenWidth - size) / 2, screenHeight - dip(190), (screenWidth + size) / 2, screenHeight - dip(190) + size)
+    }
+
+    private fun showTrash() {
+        if (trash != null) return
+        val bounds = trashBounds()
+        val box = FrameLayout(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#cc23232e"))
+                setStroke(dip(2), Color.parseColor("#66ffffff"))
+            }
+            addView(TextView(context).apply {
+                text = "\ud83d\uddd1\ufe0f"
+                textSize = 34f
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        trash = box
+        runCatching {
+            manager.addView(box, overlayParams(bounds.width(), bounds.height(), bounds.left, bounds.top, focusable = false))
+        }
+    }
+
+    private fun removeTrash() {
+        trash?.let { runCatching { manager.removeView(it) } }
+        trash = null
+        overTrash = false
+    }
+
     private fun showHub() {
         if (hub != null) return
         val container = FrameLayout(context)
@@ -284,6 +333,7 @@ class FloatingBubbles(
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX; downY = event.rawY
                     startX = hubX; startY = hubY; moved = false
+                    overTrash = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -293,18 +343,39 @@ class FloatingBubbles(
                     hubX = (startX + dx).coerceIn(0, (screenWidth - dip(150)).coerceAtLeast(0))
                     hubY = (startY + dy).coerceIn(0, (screenHeight - dip(130)).coerceAtLeast(0))
                     runCatching { manager.updateViewLayout(container, params.apply { this.x = hubX; this.y = hubY }) }
+                    if (moved) {
+                        if (trash == null) showTrash()
+                        val center = Rect(hubX + dip(8), hubY + dip(36),
+                            hubX + dip(8) + dip(86), hubY + dip(36) + dip(86))
+                        val pad = dip(24)
+                        val zone = trashBounds().apply { inset(-pad, -pad, -pad, -pad) }
+                        val hit = Rect.intersects(center, zone)
+                        if (hit != overTrash) {
+                            overTrash = hit
+                            trash?.background = android.graphics.drawable.GradientDrawable().apply {
+                                shape = android.graphics.drawable.GradientDrawable.OVAL
+                                setColor(Color.parseColor(if (hit) "#e84b3f" else "#cc23232e"))
+                                setStroke(dip(2), Color.parseColor("#ffffff"))
+                            }
+                        }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) {
-                        hubX = if (hubX + dip(75) > screenWidth / 2) screenWidth - dip(150) - dip(12) else dip(12)
-                        runCatching { manager.updateViewLayout(container, params.apply { this.x = hubX; this.y = hubY }) }
-                        prefs.edit().putInt("x", hubX).putInt("y", hubY).apply()
-                        if (dockOpen) showDock()
+                    if (moved && overTrash) {
+                        removeTrash()
+                        hideAll()
+                        Toast.makeText(context, "Bubbles hidden", Toast.LENGTH_SHORT).show()
                     } else {
-                        closeChat()
-                        dockOpen = !dockOpen
-                        if (dockOpen) showDock() else removeDock()
+                        removeTrash()
+                        if (moved) {
+                            prefs.edit().putInt("x", hubX).putInt("y", hubY).apply()
+                            if (dockOpen) showDock()
+                        } else {
+                            closeChat()
+                            dockOpen = !dockOpen
+                            if (dockOpen) showDock() else removeDock()
+                        }
                     }
                     true
                 }
@@ -432,26 +503,50 @@ class FloatingBubbles(
             removeDock()
             closeChat()
             val view = buildChatWebView(botId, resolvedThread)
-            val shell = FrameLayout(context).apply {
-                addView(view, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                setOnTouchListener { _, event ->
-                    if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                        closeChat()
-                        true
-                    } else false
-                }
-            }
-            chatWebView = view
             val width = (screenWidth - dip(150)).coerceAtMost(dip(820)).coerceAtLeast(dip(320))
             val height = (screenHeight - dip(180)).coerceAtMost(dip(1320)).coerceAtLeast(dip(400))
             val (hx, hy) = hubPosition()
-            val onRight = hx + dip(150) > screenWidth / 2
-            val x = if (onRight) (hx - width - dip(10)).coerceAtLeast(dip(8))
-                    else (hx + dip(150) + dip(10)).coerceAtMost((screenWidth - width - dip(8)).coerceAtLeast(0))
-            val y = (hy - dip(120)).coerceIn(dip(12), (screenHeight - height - dip(12)).coerceAtLeast(0))
+            val x = (hx + dip(75) - width / 2).coerceIn(dip(8), (screenWidth - width - dip(8)).coerceAtLeast(0))
+            val y = (hy + dip(86) - height / 2).coerceIn(dip(12), (screenHeight - height - dip(12)).coerceAtLeast(0))
+            val params = overlayParams(width, height, x, y, focusable = true)
+            var dragging = false
+            var downX = 0f
+            var downY = 0f
+            var startX = x
+            var startY = y
+            val shell = object : FrameLayout(context) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                        closeChat()
+                        return true
+                    }
+                    if (event.action == MotionEvent.ACTION_DOWN && event.y <= dip(56) && event.x <= width - dip(130)) {
+                        dragging = true
+                        downX = event.rawX; downY = event.rawY
+                        startX = params.x; startY = params.y
+                        return true
+                    }
+                    if (dragging) {
+                        if (event.action == MotionEvent.ACTION_MOVE) {
+                            val nx = (startX + (event.rawX - downX).toInt()).coerceIn(0, (screenWidth - width).coerceAtLeast(0))
+                            val ny = (startY + (event.rawY - downY).toInt()).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
+                            runCatching { manager.updateViewLayout(this, params.apply { this.x = nx; this.y = ny }) }
+                            return true
+                        }
+                        if (event.action == MotionEvent.ACTION_UP) {
+                            dragging = false
+                            return true
+                        }
+                    }
+                    return super.dispatchTouchEvent(event)
+                }
+            }.apply {
+                addView(view, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
+            chatWebView = view
             chat = shell
-            runCatching { manager.addView(shell, overlayParams(width, height, x, y, focusable = true)) }
+            runCatching { manager.addView(shell, params) }
             markThreadRead(resolvedThread, botId)
         }
     }
@@ -481,6 +576,7 @@ class FloatingBubbles(
     fun hideAll() {
         handler.post {
             hidden = true
+            removeTrash()
             closeChat()
             removeDock()
             removeHub()
