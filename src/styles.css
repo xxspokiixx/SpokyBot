@@ -1061,13 +1061,15 @@
 /* Every popover and menu in the menu tone, flat in Midnight and on a soft lift in Daylight. A popover's rim is its
    border, never a ring, so clearing box-shadow leaves the rim. */
 .popover-surface {
-  background-color: var(--color-menu);
+  background-color: color-mix(in srgb, var(--color-menu) 94%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
 }
 :root[data-skin="midnight"] .popover-surface {
-  box-shadow: none;
+  box-shadow: 0 14px 34px -10px rgb(0 0 0 / 0.55), 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 12%, transparent);
 }
 :root[data-skin="daylight"] .popover-surface {
-  box-shadow: 0 10px 20px -3px rgb(28 28 28 / 0.1), 0 4px 6px -4px rgb(28 28 28 / 0.1);
+  box-shadow: 0 14px 28px -8px rgb(28 28 28 / 0.14), 0 4px 10px -4px rgb(28 28 28 / 0.08);
 }
 
 /* In Midnight and Daylight a primary action is a neutral pill: white on dark, black on light. Unlayered, so it wins
@@ -2199,10 +2201,32 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
 }
 
+.palette-scrim {
+  background: color-mix(in srgb, #000000 50%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-shell-nightly {
+  transition: border-color 180ms ease, box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-shell-nightly:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-focus) 55%, transparent), 0 8px 24px -12px rgb(0 0 0 / 0.32);
+}
+
+.sidebar-drawer-nightly {
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .voice-stage-track,
-  .voice-dot {
-    transition: none;
+  .voice-dot,
+  .palette-scrim,
+  .composer-shell-nightly,
+  .sidebar-drawer-nightly {
+    transition: none !important;
   }
   .voice-card-playing {
     animation: none;
@@ -3065,9 +3089,11 @@ button:disabled.bg-danger {
 }
 
 .menu-surface {
-  background: var(--color-menu);
+  background: color-mix(in srgb, var(--color-menu) 94%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
   border-radius: var(--radius-menu);
-  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 10%, transparent), var(--menu-shadow);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 12%, transparent), var(--menu-shadow);
 }
 .menu-surface:focus-visible {
   outline: none;

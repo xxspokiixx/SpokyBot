@@ -938,7 +938,7 @@ export function ModelPicker({
             </button>
             {!remote && (
               <button type="button" data-model-add-api-keys onClick={openApiKeys}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] leading-4 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink">
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] leading-4 text-ink-secondary transition-[background-color,color,transform] duration-150 hover:bg-ink/[0.06] hover:text-ink active:scale-[0.98]">
                 <KeyRound size={14} strokeWidth={MENU_STROKE} aria-hidden="true" />
                 {apiKeysLabel(pickerInstances)}
               </button>
@@ -954,6 +954,7 @@ export function ModelPicker({
       ref={menuRef}
       id={menuId}
       data-model-picker-content
+      data-nightly-surface="true"
       role="dialog"
       aria-label={t("model.choose")}
       aria-modal="false"

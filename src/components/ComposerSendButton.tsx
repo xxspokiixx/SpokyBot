@@ -39,7 +39,7 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
       title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}
       style={waits ? undefined : look.style}
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full disabled:cursor-default",
+        "flex shrink-0 items-center justify-center rounded-full transition-[transform,background-color,box-shadow,opacity] duration-150 active:scale-[0.92] disabled:cursor-default disabled:active:scale-100",
         compact ? "size-7 animate-[slot-fade-in_120ms_ease-out]" : "size-8",
         waits ? "bg-raised text-ink-secondary hover:bg-raised-hover" : look.className,
       )}
