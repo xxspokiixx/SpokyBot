@@ -50,6 +50,8 @@ import kotlinx.coroutines.launch
 class MainActivity : Activity() {
 
     private var webView: WebView? = null
+    private var webBridge: Any? = null
+    private var webChrome: WebChromeClient? = null
     private var chooserCallback: ValueCallback<Array<Uri>>? = null
     private var scope: CoroutineScope? = null
     private var statusJob: Job? = null
@@ -61,6 +63,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        instance = this
         if (intent?.action == Intent.ACTION_VIEW) pendingDeepLink = intent.dataString
         setContentView(R.layout.activity_main)
         bootScreen = findViewById(R.id.boot_screen)
@@ -244,8 +247,7 @@ class MainActivity : Activity() {
         }
         // The web UI's notifications ride the web Notification API, which a plain
         // WebView never grants; the bridge stands in for it.
-        view.addJavascriptInterface(
-            object {
+        val bridge = object {
                 @android.webkit.JavascriptInterface
                 fun capabilitiesJson(): String = CAPABILITIES_JSON
 
@@ -269,6 +271,25 @@ class MainActivity : Activity() {
                 @android.webkit.JavascriptInterface
                 fun notify(title: String, body: String, silent: Boolean) {
                     postBotNotification(title, body, silent)
+                }
+
+                @android.webkit.JavascriptInterface
+                fun notifyWithBot(title: String, body: String, silent: Boolean, botId: String, threadId: String, avatarUrl: String) {
+                    if (botId.isNotBlank() && FloatingBubbles.instance?.showForNotification(botId, threadId, avatarUrl, title, body) == true) return
+                    postBotNotification(title, body, silent)
+                }
+
+                @android.webkit.JavascriptInterface
+                fun openFullApp(botId: String, threadId: String) {
+                    FloatingBubbles.instance?.openFullApp(botId, threadId)
+                }
+
+                @android.webkit.JavascriptInterface
+                fun setSkin(skin: String) {
+                    if (skin.isNotBlank()) {
+                        getSharedPreferences("floating-bubbles", Context.MODE_PRIVATE)
+                            .edit().putString("skin", skin).apply()
+                    }
                 }
 
                 @android.webkit.JavascriptInterface
@@ -576,9 +597,9 @@ class MainActivity : Activity() {
                 fun openNotificationSettings() {
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 }
-            },
-            "ombAndroidCaps",
-        )
+        }
+        webBridge = bridge
+        view.addJavascriptInterface(bridge, "ombAndroidCaps")
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
@@ -631,7 +652,7 @@ class MainActivity : Activity() {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             }
         }
-        view.webChromeClient = object : WebChromeClient() {
+        val chrome = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 val origin = request.origin
                 val fromApp = origin?.host == "127.0.0.1" || origin?.host == "localhost"
@@ -677,6 +698,8 @@ class MainActivity : Activity() {
                 }
             }
         }
+        webChrome = chrome
+        view.webChromeClient = chrome
         root.addView(view)
         // Android only raises its soft keyboard for a view that can hold focus, and the WebView
         // starts unfocused; without this a tap in the desktop focuses its canvas and no keyboard
@@ -988,6 +1011,9 @@ class MainActivity : Activity() {
         if (view.canGoBack()) view.goBack() else finish()
     }
 
+    internal fun shellBridge(): Any? = webBridge
+    internal fun shellChrome(): WebChromeClient? = webChrome
+
     override fun onResume() {
         super.onResume()
         webView?.onResume()
@@ -1000,6 +1026,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
+        webBridge = null
+        webChrome = null
         updateReceiver?.let { runCatching { unregisterReceiver(it) } }
         updateReceiver = null
         statusJob?.cancel()
@@ -1258,6 +1287,9 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** The live activity, so the overlay service can reuse its WebView bridge and chrome client. */
+        internal var instance: MainActivity? = null
+
         private const val TAG = "OmbLocalTest"
         private const val REQUEST_FILE = 7
         private const val REQUEST_SAVE = 8

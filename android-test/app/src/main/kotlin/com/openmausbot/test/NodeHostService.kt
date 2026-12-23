@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -50,6 +51,29 @@ class NodeHostService : Service() {
         instance = this
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         createChannel()
+        FloatingBubbles.instance = FloatingBubbles(applicationContext)
+        scope.launch {
+            while (isActive) {
+                runCatching {
+                    val cookie = currentCookie()
+                    if (cookie != null) {
+                        val response = http("GET", URL("$BASE_URL/api/notifications"),
+                            headers = mapOf("Cookie" to cookie), timeoutMs = 3000)
+                        if (response?.status == 200) {
+                            val items = org.json.JSONObject(response.body).optJSONArray("notifications") ?: org.json.JSONArray()
+                            val botsResponse = http("GET", URL("$BASE_URL/api/bots"),
+                                headers = mapOf("Cookie" to cookie), timeoutMs = 3000)
+                            val ids = if (botsResponse?.status == 200) {
+                                val list = org.json.JSONObject(botsResponse.body).optJSONArray("bots") ?: org.json.JSONArray()
+                                (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("id")?.takeIf { s -> s.isNotBlank() } }.toSet()
+                            } else null
+                            FloatingBubbles.instance?.syncUnread(items, ids)
+                        }
+                    }
+                }
+                delay(6000)
+            }
+        }
         Log.d(TAG, "onCreate")
     }
 
@@ -87,6 +111,8 @@ class NodeHostService : Service() {
         stopping = true
         stopNode()
         scope.cancel()
+        FloatingBubbles.instance?.destroy()
+        if (FloatingBubbles.instance != null) FloatingBubbles.instance = null
         super.onDestroy()
     }
 
@@ -1024,7 +1050,7 @@ class NodeHostService : Service() {
         }
         NodeState.update(paired = true, detail = "WebView session paired")
         return true
-    }    private suspend fun currentCookie(): String? = withContext(Dispatchers.Main) {
+    }    internal suspend fun currentCookie(): String? = withContext(Dispatchers.Main) {
         runCatching { CookieManager.getInstance().getCookie(BASE_URL) }.getOrNull()
     }
 
@@ -1150,9 +1176,9 @@ class NodeHostService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private data class RawResponse(val status: Int, val body: String, val setCookies: List<String>)
+    internal data class RawResponse(val status: Int, val body: String, val setCookies: List<String>)
 
-    private fun http(
+    internal fun http(
         method: String,
         url: URL,
         body: String? = null,
@@ -1196,7 +1222,7 @@ class NodeHostService : Service() {
         const val ACTION_STOP = "com.openmausbot.test.STOP"
 
         /** The live service, so an Activity can ask it to pair this WebView again. */
-        private var instance: NodeHostService? = null
+        internal var instance: NodeHostService? = null
 
         /** Asks the live service to pair this WebView again, which a page with no session needs. */
         fun requestPairing() {

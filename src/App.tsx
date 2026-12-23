@@ -24,6 +24,7 @@ import {
 } from "@/components/lazy-screens";
 import { CloudEngineSignIn, CloudIntent, CloudWelcome, GroupView, NoEngines, WebPanelPage } from "@/components/lazy-views";
 import { LazyAppNotices, LazyFirstConversationTour, LazyGuidedTour, LazyMausBotWelcome } from "@/components/lazy-overlays";
+import { FloatingChat, isFloatingChat } from "@/components/FloatingChat";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useRoomPanelShown } from "@/lib/room-panel";
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupSettings";
@@ -490,18 +491,21 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
+  const floating = isFloatingChat();
   return (
     <DesktopCapabilitiesProvider>
       <StoreProvider>
         <ThreadRefsProvider>
-          <Shell viewer={viewer} />
+          {floating ? <FloatingChat /> : <Shell viewer={viewer} />}
         </ThreadRefsProvider>
-        <WelcomeGate viewer={viewer} />
-        <LazyMausBotWelcome viewer={viewer} />
-        <CloudTimeZoneSync viewer={viewer} />
-        <LazyGuidedTour />
-        <LiveCallHost />
-        <LazyFirstConversationTour quiet={spotlightsQuiet(viewer)} />
+        {!floating && <>
+          <WelcomeGate viewer={viewer} />
+          <LazyMausBotWelcome viewer={viewer} />
+          <CloudTimeZoneSync viewer={viewer} />
+          <LazyGuidedTour />
+          <LiveCallHost />
+          <LazyFirstConversationTour quiet={spotlightsQuiet(viewer)} />
+        </>}
       </StoreProvider>
     </DesktopCapabilitiesProvider>
   );

@@ -5,7 +5,7 @@ import {
 } from "./lib/session";
 import { bootstrapBrand, productName } from "./lib/brand";
 import { loadPageLanguage } from "./lib/language-preference";
-import { applySkinChoice, readSkinChoice } from "./lib/skins";
+import { applySkinChoice, readSkinChoice, SKIN_IDS, type SkinChoice } from "./lib/skins";
 import { applyChatWidth, readChatWidth } from "./lib/chat-width";
 import { applyChatAppearance, readChatAppearance } from "./lib/chat-appearance";
 import { applyFont, readFont } from "./lib/fonts";
@@ -16,13 +16,17 @@ import { HomeScreen, SignedOutAtHome } from "./components/HomeScreen";
 import { PageBoundary } from "./components/PageBoundary";
 import { endedBeforeReload, forgetEndedSession, SESSION_ENDED_REASON } from "./lib/session-ended";
 import { installAndroidSpeech } from "./lib/android-speech";
+import { androidBridge } from "./lib/android-bridge";
 import "./styles.css";
 
 // Before first paint; settleAdvancedModeDefault must run before applySkin writes omb-skin.
 settleAdvancedModeDefault();
 // The phone's recognizer stands in for the desktop's speech helper; a no-op elsewhere.
 installAndroidSpeech();
-applySkinChoice(readSkinChoice());
+const requestedSkin = new URLSearchParams(location.search).get("skin");
+const floatingSkin = requestedSkin && (SKIN_IDS as readonly string[]).includes(requestedSkin) ? requestedSkin as SkinChoice : null;
+applySkinChoice(floatingSkin ?? readSkinChoice());
+androidBridge()?.setSkin?.(document.documentElement.dataset.skin ?? "midnight");
 applyFont(readFont());
 applyChatWidth(readChatWidth());
 applyChatAppearance(readChatAppearance(), false);
