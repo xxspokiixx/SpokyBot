@@ -99,6 +99,7 @@ class MainActivity : Activity() {
             }
         }
         registerReceiver(updateReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+        cleanupUpdateApks()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         statusJob = scope?.launch {
             NodeState.status.collect { status -> render(status) }
@@ -316,6 +317,7 @@ class MainActivity : Activity() {
                             }
                             return@runOnUiThread
                         }
+                        if (!updateInstalling) cleanupUpdateApks()
                         val manager = getSystemService(DownloadManager::class.java)
                         val request = DownloadManager.Request(Uri.parse(url))
                             .setTitle("SpokyBot update")
@@ -323,7 +325,10 @@ class MainActivity : Activity() {
                             .setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, filename)
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                             .setAllowedOverMetered(true)
-                        updateDownloadId = manager.enqueue(request)
+                        val id = manager.enqueue(request)
+                        updateDownloadId = id
+                        getSharedPreferences("omb_updates", Context.MODE_PRIVATE)
+                            .edit().putStringSet("downloads", setOf(id.toString())).apply()
                     }
                 }
 
@@ -1107,6 +1112,29 @@ class MainActivity : Activity() {
             }
         }
         return out
+    }
+
+    /** DownloadManager keeps update APKs in files/Download until the app removes them. */
+    private fun cleanupUpdateApks() {
+        val prefs = getSharedPreferences("omb_updates", Context.MODE_PRIVATE)
+        val manager = getSystemService(DownloadManager::class.java)
+        prefs.getStringSet("downloads", emptySet())?.forEach { raw ->
+            raw.toLongOrNull()?.let { id -> runCatching { manager.remove(id) } }
+        }
+        prefs.edit().remove("downloads").apply()
+        listOfNotNull(
+            getExternalFilesDir(null),
+            getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+        ).forEach { dir ->
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+        updateDownloadId = -1L
+        updateInstalling = false
+        mismatchCheckedFor = -1L
     }
 
     /** An APK signed by another key can never replace this install; Android rejects it before the UI sees a reason. */
