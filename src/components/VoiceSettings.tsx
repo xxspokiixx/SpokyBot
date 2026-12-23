@@ -61,6 +61,7 @@ export function VoiceSettings({
   const { capabilities } = useDesktopCapabilities();
   const speech = useSpeech();
   const preparingSample = speech.status === "preparing" && speech.botId === bot.id && !speech.messageId;
+  const playingSample = speech.status === "speaking" && speech.botId === bot.id && !speech.messageId;
   const localMacClient = workspaceConfigurationLocked && localSystemVoicesAvailable();
   const [deviceProvider, setDeviceProvider] = useState<RemoteVoiceProvider>(() => remoteVoiceProvider());
   const [deviceVoice, setDeviceVoice] = useState(() => remoteSystemVoice(bot.id));
@@ -474,6 +475,7 @@ export function VoiceSettings({
                 pending={addingVoice ?? undefined}
                 defaultLabel={tts.voice ? t("voice.installDefault") : t("voice.pick")}
                 ariaLabel={`${bot.name}'s voice`}
+                playing={playingSample}
               />
             ) : (
               <Select

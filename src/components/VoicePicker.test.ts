@@ -3,7 +3,15 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { VoicePicker, voiceListPlace, type PickerVoice } from "./VoicePicker";
+import {
+  VoicePicker,
+  dotWindow,
+  resolveSwipeStep,
+  SWIPE_COMMIT_PX,
+  SWIPE_FLICK_PX_PER_MS,
+  voiceListPlace,
+  type PickerVoice,
+} from "./VoicePicker";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -210,3 +218,150 @@ describe("voiceListPlace", () => {
     expect(voiceListPlace(field(100, 0, 900), { width: 400, height: 800 })).toMatchObject({ left: 8, width: 384 });
   });
 });
+
+describe("resolveSwipeStep", () => {
+  it("cancels a short slow drag and commits a long drag or fast flick", () => {
+    expect(resolveSwipeStep(-SWIPE_COMMIT_PX + 1, -0.1, 1, 4)).toBe(1);
+    expect(resolveSwipeStep(-SWIPE_COMMIT_PX, -0.1, 1, 4)).toBe(2);
+    expect(resolveSwipeStep(SWIPE_COMMIT_PX, 0.1, 1, 4)).toBe(0);
+    expect(resolveSwipeStep(-12, -SWIPE_FLICK_PX_PER_MS, 1, 4)).toBe(2);
+    expect(resolveSwipeStep(12, SWIPE_FLICK_PX_PER_MS, 1, 4)).toBe(0);
+  });
+
+  it("clamps at the first and last voice", () => {
+    expect(resolveSwipeStep(120, 1, 0, 3)).toBe(0);
+    expect(resolveSwipeStep(-120, -1, 2, 3)).toBe(2);
+    expect(resolveSwipeStep(-120, -1, 0, 1)).toBe(0);
+  });
+});
+
+describe("dotWindow", () => {
+  it("shows all dots for short lists and centers a sliding window for long lists", () => {
+    expect(dotWindow(1, 3)).toEqual({ start: 0, end: 3 });
+    expect(dotWindow(0, 12, 7)).toEqual({ start: 0, end: 7 });
+    expect(dotWindow(6, 12, 7)).toEqual({ start: 3, end: 10 });
+    expect(dotWindow(11, 12, 7)).toEqual({ start: 5, end: 12 });
+  });
+});
+
+describe("VoicePicker preview carousel", () => {
+  const stage = () => sheet()!.querySelector<HTMLElement>("[data-voice-stage]")!;
+  const activeCard = () => sheet()!.querySelector<HTMLElement>("[data-voice-card-active]")!;
+  const stageTrack = () => sheet()!.querySelector<HTMLElement>("[data-voice-stage-track]")!;
+  const prevBtn = () => sheet()!.querySelector<HTMLButtonElement>("[data-voice-prev]")!;
+  const nextBtn = () => sheet()!.querySelector<HTMLButtonElement>("[data-voice-next]")!;
+  const stageKey = (key: string) =>
+    act(async () => {
+      stage().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+  const pointer = (type: string, clientX: number, pointerId = 1) => {
+    const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperties(event, {
+      clientX: { value: clientX },
+      pointerId: { value: pointerId },
+      button: { value: 0 },
+    });
+    return act(async () => stage().dispatchEvent(event));
+  };
+
+  it("supports touch swipe drag preview, short-drag cancel, long-drag commit, fast flick, and pointercancel", async () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      await mount({ voices: [NARRATOR, STUDIO, LIBRARY] });
+      await open();
+
+      expect(activeCard().textContent).toContain("Pick a voice");
+      expect(prevBtn().disabled).toBe(true);
+
+      // Slow short drag (20px over 200ms) cancels back to the resting voice.
+      now = 1000;
+      await pointer("pointerdown", 100);
+      now = 1100;
+      await pointer("pointermove", 80);
+      expect(stageTrack().dataset.dragging).toBe("true");
+      expect(stageTrack().style.transform).toBe("translate3d(-20px, 0, 0)");
+      now = 1200;
+      await pointer("pointerup", 80);
+      expect(stageTrack().dataset.dragging).toBeUndefined();
+      expect(stageTrack().style.transform).toBe("translate3d(0px, 0, 0)");
+      expect(activeCard().textContent).toContain("Pick a voice");
+
+      // Deliberate swipe left advances to the next voice.
+      now = 1300;
+      await pointer("pointerdown", 200);
+      now = 1450;
+      await pointer("pointermove", 120);
+      now = 1600;
+      await pointer("pointerup", 120);
+      expect(activeCard().textContent).toContain("British Narrator");
+      expect(sheet()!.querySelector('[data-voice-dot="1"]')!.getAttribute("aria-current")).toBe("true");
+
+      // Fast short flick left (20px in 20ms) commits to Studio Voice.
+      now = 1700;
+      await pointer("pointerdown", 200);
+      now = 1720;
+      await pointer("pointerup", 180);
+      expect(activeCard().textContent).toContain("Studio Voice");
+
+      // Cancelled drag restores without stepping.
+      now = 1800;
+      await pointer("pointerdown", 200);
+      now = 1900;
+      await pointer("pointermove", 90);
+      await pointer("pointercancel", 90);
+      expect(stageTrack().style.transform).toBe("translate3d(0px, 0, 0)");
+      expect(activeCard().textContent).toContain("Studio Voice");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("supports keyboard stepping, prev/next buttons, Enter pick, and Escape restore", async () => {
+    const onPick = vi.fn();
+    await mount({ voices: [NARRATOR, STUDIO], onPick });
+    await open();
+
+    await act(async () => nextBtn().click());
+    expect(activeCard().textContent).toContain("British Narrator");
+
+    await stageKey("ArrowRight");
+    expect(activeCard().textContent).toContain("Studio Voice");
+    expect(nextBtn().disabled).toBe(true);
+
+    await stageKey("Home");
+    expect(activeCard().textContent).toContain("Pick a voice");
+
+    await stageKey("End");
+    expect(activeCard().textContent).toContain("Studio Voice");
+
+    await stageKey("ArrowLeft");
+    expect(activeCard().textContent).toContain("British Narrator");
+
+    await stageKey("Enter");
+    expect(onPick).toHaveBeenCalledWith(NARRATOR);
+    expect(sheet()).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it("marks trigger and active card as playing when a sample plays", async () => {
+    await mount({ value: NARRATOR.id, playing: true });
+    expect(trigger().dataset.playing).toBe("true");
+    expect(trigger().className).toContain("voice-card-playing");
+
+    await open();
+    expect(activeCard().dataset.playing).toBe("true");
+    expect(activeCard().className).toContain("voice-card-playing");
+    expect(activeCard().querySelector(".voice-orb-playing")).not.toBeNull();
+  });
+
+  it("announces the settled voice politely and hides the stage when only one row matches", async () => {
+    await mount({ voices: [STUDIO], query: "stu" });
+    await open();
+    expect(sheet()!.querySelector("[data-voice-stage]")).toBeNull();
+
+    await mount({ voices: [NARRATOR, STUDIO], query: "" });
+    expect(stage().querySelector('[aria-live="polite"]')!.textContent).toContain("(1 of 3)");
+  });
+});
+

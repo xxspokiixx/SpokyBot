@@ -1,8 +1,8 @@
 // The searchable voice list for Fish Audio and ElevenLabs. The list floats in a portal so the settings panel's scroll
 // area never clips it, and the focus stays in the search box while the arrow keys walk the rows.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Loader2, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Search, Volume2 } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
@@ -24,6 +24,9 @@ const MIN_HEIGHT = 160;
 /** Below the field is where a list is expected: it opens there whenever this much of it fits. */
 const ROOM_BELOW = 260;
 const SKELETON_ROWS = 4;
+export const SWIPE_COMMIT_PX = 48;
+export const SWIPE_FLICK_PX_PER_MS = 0.45;
+const MAX_DOTS = 7;
 
 type Box = { left: number; right: number; top: number; bottom: number; width: number };
 type Size = { width: number; height: number };
@@ -65,6 +68,22 @@ export function voiceRows(voices: PickerVoice[], defaultLabel: string, searching
   };
 }
 
+export function resolveSwipeStep(deltaX: number, velocityPxPerMs: number, currentIndex: number, count: number): number {
+  if (count <= 1) return 0;
+  const committed = Math.abs(deltaX) >= SWIPE_COMMIT_PX || Math.abs(velocityPxPerMs) >= SWIPE_FLICK_PX_PER_MS;
+  if (!committed) return Math.min(count - 1, Math.max(0, currentIndex));
+  const step = deltaX < 0 || velocityPxPerMs < 0 ? 1 : -1;
+  return Math.min(count - 1, Math.max(0, currentIndex + step));
+}
+
+export function dotWindow(activeIndex: number, total: number, maxVisible = MAX_DOTS): { start: number; end: number } {
+  if (total <= maxVisible) return { start: 0, end: total };
+  const half = Math.floor(maxVisible / 2);
+  const clamped = Math.min(total - 1, Math.max(0, activeIndex));
+  const start = Math.min(total - maxVisible, Math.max(0, clamped - half));
+  return { start, end: start + maxVisible };
+}
+
 const isRtl = (element: Element | null) =>
   typeof getComputedStyle === "function" && element ? getComputedStyle(element).direction === "rtl" : false;
 
@@ -78,6 +97,7 @@ export function VoicePicker({
   defaultLabel,
   ariaLabel,
   pending,
+  playing = false,
 }: {
   value: string;
   voices: PickerVoice[];
@@ -90,10 +110,14 @@ export function VoicePicker({
   ariaLabel: string;
   /** A library voice being added to the account: the field shows it and holds still until the add settles. */
   pending?: PickerVoice;
+  playing?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<VoiceListPlace | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [dragOffset, setDragOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const gestureRef = useRef<{ pointerId: number; startX: number; startTime: number } | null>(null);
   const motion = useMenuMotion(open);
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -186,6 +210,69 @@ export function VoicePicker({
     }
   };
 
+  const stepActive = (nextIndex: number) => {
+    const clamped = Math.min(rows.length - 1, Math.max(0, nextIndex));
+    const target = rows[clamped];
+    if (target) setActiveId(target.id);
+  };
+
+  const resetGesture = () => {
+    gestureRef.current = null;
+    setDragging(false);
+    setDragOffset(0);
+  };
+
+  const onStagePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (rows.length <= 1 || loading || event.button > 0) return;
+    if ((event.target as Element | null)?.closest?.("button")) return;
+    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startTime: performance.now() };
+    setDragging(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const onStagePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const rawDelta = event.clientX - gesture.startX;
+    const atEdge = (active === 0 && rawDelta > 0) || (active === rows.length - 1 && rawDelta < 0);
+    setDragOffset(atEdge ? rawDelta * 0.25 : rawDelta);
+  };
+
+  const onStagePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - gesture.startX;
+    const elapsed = Math.max(1, performance.now() - gesture.startTime);
+    const velocity = deltaX / elapsed;
+    const nextIndex = resolveSwipeStep(deltaX, velocity, active, rows.length);
+    resetGesture();
+    if (nextIndex !== active) stepActive(nextIndex);
+  };
+
+  const onStageKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || rows.length <= 1) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      stepActive(active + 1);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      stepActive(active - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      stepActive(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      stepActive(rows.length - 1);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      pick(rows[active]);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    }
+  };
+
   const heading = (text: string, hint?: string) => (
     <div role="presentation" className="px-2.5 pb-1 pt-2">
       <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-secondary">{text}</div>
@@ -250,6 +337,12 @@ export function VoicePicker({
     });
   }
 
+  const previewVoice = rows[active];
+  const prevVoice = active > 0 ? rows[active - 1] : undefined;
+  const nextVoice = active < rows.length - 1 ? rows[active + 1] : undefined;
+  const dots = dotWindow(active, rows.length);
+  const showStage = !skeleton && !empty && rows.length > 1 && Boolean(previewVoice);
+
   const sheet = motion.shown && (
     <div
       ref={sheetRef}
@@ -290,6 +383,105 @@ export function VoicePicker({
           />
         </div>
       </div>
+      {showStage && previewVoice && (
+        <div
+          data-voice-stage
+          role="region"
+          aria-roledescription="carousel"
+          aria-label={ariaLabel}
+          tabIndex={0}
+          onKeyDown={onStageKey}
+          onPointerDown={onStagePointerDown}
+          onPointerMove={onStagePointerMove}
+          onPointerUp={onStagePointerUp}
+          onPointerCancel={resetGesture}
+          style={{ touchAction: "pan-y" }}
+          className="shrink-0 select-none border-b border-hairline/40 px-2 pb-2 pt-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-voice-prev
+              aria-label="Previous voice"
+              disabled={active <= 0 || loading}
+              onClick={() => stepActive(active - 1)}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-hairline/40 bg-inset text-ink-secondary hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-35"
+            >
+              <ChevronLeft size={14} aria-hidden />
+            </button>
+            <div className="relative min-w-0 flex-1 overflow-hidden py-0.5">
+              <div
+                data-voice-stage-track
+                data-dragging={dragging ? "true" : undefined}
+                style={{ transform: `translate3d(${dragOffset}px, 0, 0)` }}
+                className="voice-stage-track flex items-center gap-2"
+              >
+                <div
+                  data-voice-card-active
+                  data-playing={playing ? "true" : undefined}
+                  onClick={() => pick(previewVoice)}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border bg-raised px-2.5 py-2",
+                    loading ? "cursor-default" : "cursor-pointer",
+                    playing ? "voice-card-playing border-accent-border" : "border-hairline/50",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-accent-border/40 bg-accent/15 text-accent",
+                      playing && "voice-orb-playing",
+                    )}
+                  >
+                    <Volume2 size={13} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12px] font-medium leading-4 text-ink">
+                      {previewVoice.label}
+                    </span>
+                    <span className="block truncate text-[11px] leading-4 text-ink-secondary">
+                      {previewVoice.description ?? (prevVoice || nextVoice ? `${active + 1} / ${rows.length}` : "")}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-voice-next
+              aria-label="Next voice"
+              disabled={active >= rows.length - 1 || loading}
+              onClick={() => stepActive(active + 1)}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-hairline/40 bg-inset text-ink-secondary hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-35"
+            >
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          </div>
+          <div data-voice-dots aria-hidden className="mt-1.5 flex items-center justify-center gap-1">
+            {Array.from({ length: dots.end - dots.start }, (_, offset) => {
+              const dotIndex = dots.start + offset;
+              const isCurrent = dotIndex === active;
+              return (
+                <button
+                  key={dotIndex}
+                  type="button"
+                  tabIndex={-1}
+                  data-voice-dot={dotIndex}
+                  aria-current={isCurrent ? "true" : undefined}
+                  onClick={() => stepActive(dotIndex)}
+                  className={cn(
+                    "voice-dot h-1.5 rounded-full",
+                    isCurrent ? "w-4 bg-accent" : "w-1.5 bg-hairline hover:bg-ink-secondary",
+                  )}
+                />
+              );
+            })}
+          </div>
+          <span aria-live="polite" className="sr-only">
+            {!dragging ? `${previewVoice.label} (${active + 1} of ${rows.length})` : ""}
+          </span>
+        </div>
+      )}
       <div
         ref={listRef}
         id={listId}
@@ -314,6 +506,7 @@ export function VoicePicker({
         ref={triggerRef}
         type="button"
         data-voice-picker
+        data-playing={playing ? "true" : undefined}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -327,7 +520,7 @@ export function VoicePicker({
         }}
         className={cn(
           "flex w-full items-center gap-2 rounded-lg border bg-inset py-2 pl-3 pr-2 text-start text-[13px] text-ink disabled:cursor-default",
-          open ? "border-focus" : "border-hairline/40",
+          playing ? "voice-card-playing border-accent-border" : open ? "border-focus" : "border-hairline/40",
         )}
       >
         <span className="min-w-0 flex-1 truncate">
