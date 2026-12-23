@@ -62,6 +62,10 @@ export function showNotification(
   // phone test shell delivers the same messages through its injected bridge.
   const bridge = androidBridge();
   if (bridge) {
-    bridge.notify(title, frame.body, !notificationSoundsEnabled());
+    if (bridge.notifyWithBot) {
+      bridge.notifyWithBot(title, frame.body, !notificationSoundsEnabled(), frame.botId, frame.threadId, avatarUrl ?? "");
+    } else {
+      bridge.notify(title, frame.body, !notificationSoundsEnabled());
+    }
   }
 }

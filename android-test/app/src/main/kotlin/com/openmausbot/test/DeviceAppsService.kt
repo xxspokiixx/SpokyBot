@@ -45,6 +45,10 @@ class DeviceAppsService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // Accessibility overlays keep bubble taps aligned on displays whose rotation is overridden
+        // (the P610's Rotation90), where TYPE_APPLICATION_OVERLAY's input region is unreachable.
+        FloatingBubbles.instance?.destroy()
+        FloatingBubbles.instance = FloatingBubbles(this, android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
         // Accessibility re-binds the same live service (settings rewrites, user
         // toggles): without this guard the second pass kills the first server.
         if (server != null) return
@@ -64,6 +68,10 @@ class DeviceAppsService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        FloatingBubbles.instance?.takeIf { it.windowType == android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY }?.let {
+            it.destroy()
+            FloatingBubbles.instance = null
+        }
         runCatching { server?.close() }
         server = null
         super.onDestroy()
