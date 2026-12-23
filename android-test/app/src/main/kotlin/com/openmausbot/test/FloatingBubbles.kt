@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
@@ -293,6 +294,27 @@ class FloatingBubbles(
         return Rect((screenWidth - size) / 2, screenHeight - dip(190), (screenWidth + size) / 2, screenHeight - dip(190) + size)
     }
 
+    private fun masterBallBitmap(size: Int): Bitmap {
+        val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val radius = size / 2f
+        val inset = RectF(2f, 2f, size - 2f, size - 2f)
+        paint.color = Color.parseColor("#14101c")
+        canvas.drawCircle(radius, radius, radius - 2, paint)
+        paint.color = Color.parseColor("#7042c4")
+        canvas.drawArc(inset, 180f, 180f, true, paint)
+        paint.color = Color.parseColor("#f5f1f8")
+        canvas.drawArc(inset, 0f, 180f, true, paint)
+        paint.color = Color.parseColor("#16121e")
+        canvas.drawRect(2f, radius - size * 0.075f, size - 2f, radius + size * 0.075f, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(radius, radius, size * 0.17f, paint)
+        paint.color = Color.parseColor("#e24559")
+        canvas.drawCircle(radius, radius, size * 0.105f, paint)
+        return image
+    }
+
     private fun showTrash() {
         if (trash != null) return
         val bounds = trashBounds()
@@ -302,10 +324,8 @@ class FloatingBubbles(
                 setColor(Color.parseColor("#cc23232e"))
                 setStroke(dip(2), Color.parseColor("#66ffffff"))
             }
-            addView(TextView(context).apply {
-                text = "\ud83d\uddd1\ufe0f"
-                textSize = 34f
-                gravity = Gravity.CENTER
+            addView(ImageView(context).apply {
+                setImageBitmap(masterBallBitmap(dip(76)))
             }, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         trash = box
