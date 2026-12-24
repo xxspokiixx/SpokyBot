@@ -103,15 +103,17 @@ class FloatingBubbles(
 
     /** Bubbles need the accessibility overlay to keep taps aligned when the display rotation is overridden. */
     fun ensureAccessibility(activity: MainActivity) {
-        if (isAccessibilityEnabled()) return
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("Enable SpokyBot accessibility")
-            .setMessage("Floating bubbles need SpokyBot's accessibility service active so taps stay aligned with the screen when the tablet rotates.")
-            .setPositiveButton("Open settings") { _, _ ->
-                runCatching { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            }
-            .setNegativeButton("Not now", null)
-            .show()
+        if (isAccessibilityEnabled() || activity.isFinishing || activity.isDestroyed) return
+        runCatching {
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("Enable SpokyBot accessibility")
+                .setMessage("Floating bubbles need SpokyBot's accessibility service active so taps stay aligned with the screen when the tablet rotates.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    runCatching { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+        }
     }
 
     /** Exact bot faces rendered by the web UI (same SVG / custom avatar as the chats). */

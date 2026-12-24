@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 class MainActivity : Activity() {
 
     private var webView: WebView? = null
+    private var accessibilityPrompt: Runnable? = null
     private var webBridge: Any? = null
     private var webChrome: WebChromeClient? = null
     private var chooserCallback: ValueCallback<Array<Uri>>? = null
@@ -103,7 +104,11 @@ class MainActivity : Activity() {
         }
         registerReceiver(updateReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
         cleanupUpdateApks()
-        Handler(Looper.getMainLooper()).postDelayed({ FloatingBubbles.instance?.ensureAccessibility(this) }, 800)
+        val prompt = Runnable {
+            if (!isFinishing && !isDestroyed) FloatingBubbles.instance?.ensureAccessibility(this)
+        }
+        accessibilityPrompt = prompt
+        Handler(Looper.getMainLooper()).postDelayed(prompt, 800)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         statusJob = scope?.launch {
             NodeState.status.collect { status -> render(status) }
@@ -1042,6 +1047,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        accessibilityPrompt?.let { Handler(Looper.getMainLooper()).removeCallbacks(it) }
+        accessibilityPrompt = null
         if (instance === this) instance = null
         webBridge = null
         webChrome = null
