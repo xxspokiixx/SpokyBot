@@ -216,7 +216,8 @@ class FloatingBubbles(
         val bytes = conn.inputStream.use { it.readBytes() }
         if (Build.VERSION.SDK_INT >= 28) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(bytes)) { decoder, _, _ ->
-                decoder.isMutableRequired = false
+                // Hardware bitmaps cannot be used by BitmapShader on a software Canvas (Android 16).
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         } else {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -228,16 +229,18 @@ class FloatingBubbles(
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val radius = size / 2f
-        if (source != null) {
-            paint.shader = BitmapShader(Bitmap.createScaledBitmap(source, size, size, true),
-                Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val painted = source != null && runCatching {
+            val scaled = Bitmap.createScaledBitmap(source, size, size, true)
+            paint.shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             canvas.drawCircle(radius, radius, radius, paint)
-        } else {
+        }.isSuccess
+        if (!painted) {
             val colors = intArrayOf(
                 Color.parseColor("#6c4bd8"), Color.parseColor("#2f7d8f"),
                 Color.parseColor("#b3543c"), Color.parseColor("#4a7c4b"),
                 Color.parseColor("#8b4a86"), Color.parseColor("#b8862f"),
             )
+            paint.shader = null
             paint.color = colors[label.fold(0) { acc, c -> acc * 31 + c.code }.and(0x7fffffff) % colors.size]
             canvas.drawCircle(radius, radius, radius, paint)
             paint.color = Color.WHITE
