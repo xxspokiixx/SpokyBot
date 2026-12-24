@@ -278,8 +278,11 @@ class FloatingBubbles(
     }
 
     private fun overlayParams(w: Int, h: Int, x: Int, y: Int, focusable: Boolean): WindowManager.LayoutParams {
-        val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            (if (focusable) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or when {
+            focusable -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> 0
+            else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
         return WindowManager.LayoutParams(w, h, windowType,
             flags, android.graphics.PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
