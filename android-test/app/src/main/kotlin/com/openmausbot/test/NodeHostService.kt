@@ -77,7 +77,7 @@ class NodeHostService : Service() {
                                     id to url
                                 }.toMap()
                             } ?: emptyMap()
-                            FloatingBubbles.instance?.syncUnread(items, ids, avatars)
+                            FloatingBubbles.instance?.pollNotifications(items, ids, avatars)
                         }
                     }
                 }

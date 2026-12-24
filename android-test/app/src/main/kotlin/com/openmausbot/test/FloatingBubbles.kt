@@ -75,6 +75,8 @@ class FloatingBubbles(
     private var hidden = false
     private var hubX = -1
     private var hubY = -1
+    @Volatile private var appForeground = true
+    @Volatile private var lastPollAt = 0L
 
     init {
         hubX = prefs.getInt("x", -1)
@@ -150,8 +152,30 @@ class FloatingBubbles(
         return true
     }
 
-    /** Called from the foreground service's poll of /api/notifications, including while the app is closed. */
-    fun syncUnread(items: JSONArray, validBotIds: Set<String>? = null, avatarUrls: Map<String, String> = emptyMap()) {
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+    }
+
+    /** The WebView can auto-read a reply as it settles, so the poll also raises the hub for new read rows. */
+    fun pollNotifications(items: JSONArray, validBotIds: Set<String>?, avatarUrls: Map<String, String>) {
+        var newestAt = lastPollAt
+        for (i in 0 until items.length()) {
+            newestAt = maxOf(newestAt, items.optJSONObject(i)?.optLong("at") ?: 0L)
+        }
+        val forced = HashSet<String>()
+        if (lastPollAt > 0L && !appForeground && canOverlay) {
+            for (i in 0 until items.length()) {
+                val row = items.optJSONObject(i) ?: continue
+                if (row.optLong("at") <= lastPollAt) continue
+                val id = row.optString("id")
+                if (id.isNotBlank() && row.optString("botId").isNotBlank()) forced.add(id)
+            }
+        }
+        lastPollAt = newestAt
+        syncUnread(items, validBotIds, avatarUrls, forced)
+    }
+
+    fun syncUnread(items: JSONArray, validBotIds: Set<String>? = null, avatarUrls: Map<String, String> = emptyMap(), forceUnreadIds: Set<String> = emptySet()) {
         handler.post {
             val nextUnread = LinkedHashSet<String>()
             val seenIds = HashSet<String>()
@@ -162,7 +186,7 @@ class FloatingBubbles(
             }
             for (i in 0 until items.length()) {
                 val row = items.optJSONObject(i) ?: continue
-                if (row.optBoolean("read")) continue
+                if (row.optBoolean("read") && row.optString("id") !in forceUnreadIds) continue
                 val id = row.optString("id")
                 val botId = row.optString("botId")
                 if (botId.isBlank() || (validBotIds != null && botId !in validBotIds)) continue
@@ -180,15 +204,15 @@ class FloatingBubbles(
                 newest = state
             }
             notificationRows.keys.removeAll { it !in seenIds }
-            val fresh = nextUnread.any { it !in unread }
+            val hadUnread = unread.isNotEmpty()
             unread.clear()
             unread.addAll(nextUnread)
-            if (newest != null) renderHub(newest)
             if (unread.isNotEmpty()) {
                 hidden = false
-                if (hub == null) showHub()
-                else renderHub(newest)
+                if (hub == null) showHub() else renderHub(newest)
                 if (dockOpen) showDock()
+            } else if (hadUnread) {
+                renderHub(bots.values.lastOrNull())
             }
         }
     }
@@ -422,9 +446,8 @@ class FloatingBubbles(
     private fun renderHub(newest: BotState?) {
         val container = hub ?: return
         container.removeAllViews()
-        val fan = listOf(bots.values.elementAtOrNull(2), bots.values.elementAtOrNull(1), bots.values.elementAtOrNull(0))
+        val fan = bots.values.filter { it.id != newest?.id }.takeLast(3).asReversed()
         fan.forEachIndexed { index, state ->
-            if (state == null) return@forEachIndexed
             val view = avatarView(faceFor(state.id, state.avatarUrl), 48, state.name, false)
             val offset = 3 - index
             view.layoutParams = FrameLayout.LayoutParams(dip(48), dip(48)).apply {

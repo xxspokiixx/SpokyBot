@@ -1038,10 +1038,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        FloatingBubbles.instance?.setAppForeground(true)
         startHostService()
     }
 
     override fun onPause() {
+        FloatingBubbles.instance?.setAppForeground(false)
         webView?.onPause()
         super.onPause()
     }
