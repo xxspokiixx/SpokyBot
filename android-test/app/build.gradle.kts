@@ -13,8 +13,8 @@ android {
         // own data directory, which the proot'ed Linux environment (binaries inside
         // files/linux) needs — the Termux precedent. Test-only, never store-distributed.
         targetSdk = 28
-        versionCode = 7683000
-        versionName = "0.7683.0"
+        versionCode = 7737000
+        versionName = "0.7737.0"
     }
 
     // One key for every build, so a release can replace the previous install. CI's generated debug
@@ -62,4 +62,5 @@ android {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -8,27 +8,28 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
-import android.graphics.Shader
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.ImageDecoder
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.VelocityTracker
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
@@ -38,15 +39,24 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
+import kotlin.math.abs
 
-/** Messenger-style floating bot hub, vertical dock and single-bot chat window.
- * Owned by the foreground service so it survives MainActivity going away. */
+/** Messenger-style floating bot bubbles with spring snapping, an expandable horizontal row
+ * and a focused single-bot chat window. Owned by the foreground service so it survives MainActivity. */
 class FloatingBubbles(
     private val appContext: Context,
     internal val windowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
 ) {
 
     private data class BotState(val id: String, var name: String, var avatarUrl: String?, var threadId: String)
+
+    private class Head(
+        val botId: String,
+        val view: FrameLayout,
+        val params: WindowManager.LayoutParams,
+        val springX: BubbleMotion.Spring,
+        val springY: BubbleMotion.Spring,
+    )
 
     // TYPE_ACCESSIBILITY_OVERLAY needs the AccessibilityService's own window token, not the
     // application context's; application context is fine for TYPE_APPLICATION_OVERLAY.
@@ -64,23 +74,88 @@ class FloatingBubbles(
     private val notificationRows = LinkedHashMap<String, JSONObject>()
     private val avatars = HashMap<String, Bitmap?>()
     private val botFaces = HashMap<String, Bitmap>()
+    private val heads = LinkedHashMap<String, Head>()
 
-    private var hub: FrameLayout? = null
     private var trash: View? = null
     private var overTrash = false
-    private var dock: View? = null
     private var chat: View? = null
     private var chatWebView: WebView? = null
-    private var dockOpen = false
+    private var chatParams: WindowManager.LayoutParams? = null
+    private var rowOpen = false
     private var hidden = false
     private var hubX = -1
     private var hubY = -1
+    private var onRight = true
+    private var animating = false
+    private var lastFrameNs = 0L
+    private var lastScreenW = 0
+    private var lastScreenH = 0
+    private var draggingBotId: String? = null
+    private var flungBotId: String? = null
     @Volatile private var appForeground = true
     @Volatile private var lastPollAt = 0L
+
+    private val headSize get() = dip(86)
+    private val rowPadding get() = dip(6)
+    private val stackPeek get() = dip(22)
+    private val snapOffset get() = BubbleMotion.snapOffsetPx(-10f, context.resources.displayMetrics.density)
+
+    private val frameCallback: Choreographer.FrameCallback = Choreographer.FrameCallback { now ->
+        val dt = if (lastFrameNs == 0L) 1.0 / 60.0 else (now - lastFrameNs) / 1_000_000_000.0
+        lastFrameNs = now
+        checkReflow()
+        val top = topBotId()?.let { heads[it] }
+        val topX = top?.springX?.position ?: 0.0
+        if (!rowOpen && draggingBotId != null) {
+            val trailing = visibleBots().dropLast(1)
+            trailing.forEachIndexed { index, state ->
+                heads[state.id]?.let { head ->
+                    head.springX.endValue = BubbleMotion.stackedX(topX, trailing.size - index, stackPeek, onRight)
+                    head.springY.endValue = top?.springY?.endValue ?: head.springY.endValue
+                }
+            }
+        }
+        var moving = false
+        for (head in heads.values) {
+            if (head.botId == draggingBotId) continue
+            head.springX.step(dt)
+            head.springY.step(dt)
+            head.springX.position = head.springX.position.coerceIn(
+                (-snapOffset - dip(30)).toDouble(),
+                (screenWidth - headSize + snapOffset + dip(30)).coerceAtLeast(0).toDouble())
+            head.springY.position = head.springY.position.coerceIn(0.0, (screenHeight - headSize).coerceAtLeast(0).toDouble())
+            layoutHead(head, head.springX.position, head.springY.position)
+            moving = moving || !head.springX.isAtRest || !head.springY.isAtRest
+        }
+        if (moving) Choreographer.getInstance().postFrameCallback(frameCallback)
+        else {
+            animating = false
+            lastFrameNs = 0L
+            val flung = flungBotId?.let { heads[it] }
+            if (flung != null && draggingBotId == null) {
+                val (snapX, side) = BubbleMotion.resolveSnap(flung.springX.position, headSize, screenWidth, snapOffset)
+                onRight = side
+                flungBotId = null
+                flung.springX.config = BubbleMotion.NOT_DRAGGING
+                flung.springX.endValue = snapX
+                flung.springY.config = BubbleMotion.NOT_DRAGGING
+                flung.springY.endValue = flung.springY.position.coerceIn(0.0, (screenHeight - headSize).coerceAtLeast(0).toDouble())
+                startMotion()
+                return@FrameCallback
+            }
+            flungBotId = null
+            if (draggingBotId == null) top?.let {
+                hubX = it.springX.position.toInt()
+                hubY = it.springY.position.toInt()
+                prefs.edit().putInt("x", hubX).putInt("y", hubY).putBoolean("right", onRight).apply()
+            }
+        }
+    }
 
     init {
         hubX = prefs.getInt("x", -1)
         hubY = prefs.getInt("y", -1)
+        onRight = prefs.getBoolean("right", true)
     }
 
     private fun dip(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
@@ -128,8 +203,7 @@ class FloatingBubbles(
                 }.getOrNull()
                 if (bitmap != null) botFaces[botId] = bitmap
             }
-            if (hub != null) renderHub(bots.values.lastOrNull())
-            if (dockOpen) showDock()
+            renderHeads()
         }
     }
 
@@ -177,9 +251,9 @@ class FloatingBubbles(
 
     fun syncUnread(items: JSONArray, validBotIds: Set<String>? = null, avatarUrls: Map<String, String> = emptyMap(), forceUnreadIds: Set<String> = emptySet()) {
         handler.post {
+            checkReflow()
             val nextUnread = LinkedHashSet<String>()
             val seenIds = HashSet<String>()
-            var newest: BotState? = null
             if (validBotIds != null) {
                 val stale = bots.keys.filter { it !in validBotIds }
                 for (id in stale) { bots.remove(id); unread.remove(id) }
@@ -194,14 +268,13 @@ class FloatingBubbles(
                     seenIds.add(id)
                     notificationRows[id] = row
                 }
-                val state = bots.getOrPut(botId) { BotState(botId, "", null, "") }
+                val state = bots.remove(botId) ?: BotState(botId, "", null, "")
                 state.name = row.optString("botName").ifBlank { state.name.ifBlank { botId } }
                 state.avatarUrl = avatarUrls[botId] ?: row.optString("avatarUrl").ifBlank { null } ?: state.avatarUrl
                 state.threadId = row.optString("threadId").ifBlank { state.threadId }
                 bots[botId] = state
                 newAvatar(botId, state.avatarUrl)
                 nextUnread.add(botId)
-                newest = state
             }
             notificationRows.keys.removeAll { it !in seenIds }
             val hadUnread = unread.isNotEmpty()
@@ -209,13 +282,21 @@ class FloatingBubbles(
             unread.addAll(nextUnread)
             if (unread.isNotEmpty()) {
                 hidden = false
-                if (hub == null) showHub() else renderHub(newest)
-                if (dockOpen) showDock()
-            } else if (hadUnread) {
-                renderHub(bots.values.lastOrNull())
+                renderHeads()
+            } else if (hadUnread || heads.isNotEmpty()) {
+                renderHeads()
             }
         }
     }
+
+    private fun unreadCount(botId: String): Int {
+        val rows = notificationRows.values.count { !it.optBoolean("read") && it.optString("botId") == botId }
+        return if (rows > 0) rows else if (botId in unread) 1 else 0
+    }
+
+    private fun topBotId(): String? = visibleBots().lastOrNull()?.id
+
+    private fun visibleBots(): List<BotState> = bots.values.toList().takeLast(6)
 
     private fun newAvatar(botId: String, url: String?) {
         if (url.isNullOrBlank() || avatars.containsKey(url)) return
@@ -224,8 +305,7 @@ class FloatingBubbles(
             val bitmap = loadAvatar(url)
             handler.post {
                 avatars[url] = bitmap
-                if (hub != null) renderHub(bots[botId])
-                if (dockOpen) showDock()
+                renderHeads()
             }
         }
     }
@@ -275,7 +355,13 @@ class FloatingBubbles(
         return out
     }
 
-    private fun avatarView(bitmap: Bitmap?, sizeDp: Int, label: String, badge: Boolean): FrameLayout {
+    private fun avatarContent(state: BotState?): String {
+        val count = state?.let { unreadCount(it.id) } ?: 0
+        val name = state?.name ?: "Chat"
+        return if (count > 0) "$name, $count unread messages" else "$name chathead"
+    }
+
+    private fun avatarView(bitmap: Bitmap?, sizeDp: Int, label: String, count: Int): FrameLayout {
         val box = FrameLayout(context)
         val size = dip(sizeDp)
         val circle = ImageView(context).apply {
@@ -283,10 +369,10 @@ class FloatingBubbles(
             setImageBitmap(roundBitmap(bitmap, size, label))
         }
         box.addView(circle)
-        if (badge) {
-            val dotSize = dip(if (sizeDp >= 70) 22 else 17)
-            val dot = View(context).apply {
-                layoutParams = FrameLayout.LayoutParams(dotSize, dotSize).apply {
+        if (count > 0) {
+            val dot = dip(if (sizeDp >= 70) 26 else 20)
+            val text = TextView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(dot, dot).apply {
                     gravity = Gravity.TOP or Gravity.RIGHT
                     rightMargin = -dip(2); topMargin = -dip(2)
                 }
@@ -295,18 +381,22 @@ class FloatingBubbles(
                     setColor(Color.parseColor("#ff3f55"))
                     setStroke(dip(3), Color.parseColor("#15151e"))
                 }
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                this.text = if (count > 99) "99+" else count.toString()
             }
-            box.addView(dot)
+            box.addView(text)
         }
         return box
     }
 
     private fun overlayParams(w: Int, h: Int, x: Int, y: Int, focusable: Boolean): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or when {
-            focusable -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-            windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> 0
-            else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        }
+                focusable -> 0
+                windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> 0
+                else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            }
         return WindowManager.LayoutParams(w, h, windowType,
             flags, android.graphics.PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -316,8 +406,10 @@ class FloatingBubbles(
     }
 
     private fun hubPosition(): Pair<Int, Int> {
-        val x = if (hubX < 0) screenWidth - dip(150) - dip(16) else hubX.coerceIn(0, (screenWidth - dip(150)).coerceAtLeast(0))
-        val y = if (hubY < 0) screenHeight / 2 - dip(120) else hubY.coerceIn(0, (screenHeight - dip(130)).coerceAtLeast(0))
+        val x = if (hubX < 0) BubbleMotion.sideX(onRight, headSize, screenWidth, snapOffset).toInt()
+        else hubX.coerceIn(-snapOffset, (screenWidth - headSize + snapOffset).coerceAtLeast(0))
+        val y = if (hubY < 0) screenHeight / 2 - headSize / 2
+        else hubY.coerceIn(0, (screenHeight - headSize).coerceAtLeast(0))
         return x to y
     }
 
@@ -351,6 +443,7 @@ class FloatingBubbles(
         if (trash != null) return
         val bounds = trashBounds()
         val box = FrameLayout(context).apply {
+            contentDescription = "Drop here to close chat bubbles"
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(Color.parseColor("#cc23232e"))
@@ -372,153 +465,262 @@ class FloatingBubbles(
         overTrash = false
     }
 
-    private fun showHub() {
-        if (hub != null) return
-        val container = FrameLayout(context)
-        val (x, y) = hubPosition()
-        hubX = x; hubY = y
-        renderHub(bots.values.lastOrNull())
-        val params = overlayParams(dip(150), dip(130), x, y, focusable = false)
-        var downX = 0f; var downY = 0f; var startX = x; var startY = y; var moved = false
-        container.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX; downY = event.rawY
-                    startX = hubX; startY = hubY; moved = false
+    private fun setTrashHighlight(hit: Boolean) {
+        if (hit == overTrash) return
+        overTrash = hit
+        trash?.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(Color.parseColor(if (hit) "#e84b3f" else "#cc23232e"))
+            setStroke(dip(2), Color.parseColor(if (hit) "#ffffff" else "#66ffffff"))
+        }
+        if (hit) trash?.announceForAccessibility("Release to close chat bubbles")
+    }
+
+    private fun layoutHead(head: Head, x: Double, y: Double) {
+        head.params.x = x.toInt()
+        head.params.y = y.toInt()
+        runCatching { manager.updateViewLayout(head.view, head.params) }
+    }
+
+    private fun renderHeads() {
+        checkReflow()
+        val visible = visibleBots()
+        if (visible.isEmpty()) {
+            removeHeads()
+            return
+        }
+        val alive = visible.map { it.id }.toSet()
+        for (id in heads.keys - alive) removeHead(id)
+        val (defaultX, defaultY) = hubPosition()
+        val snapX = BubbleMotion.sideX(onRight, headSize, screenWidth, snapOffset)
+        val rowY = defaultY.coerceIn(0, (screenHeight - headSize).coerceAtLeast(0))
+        visible.forEachIndexed { index, state ->
+            val isTop = index == visible.lastIndex
+            val x = if (rowOpen) {
+                BubbleMotion.expandedRowX(index, visible.size, headSize, rowPadding, screenWidth, onRight)
+            } else if (isTop) {
+                snapX
+            } else {
+                BubbleMotion.stackedX(snapX, visible.lastIndex - index, stackPeek, onRight)
+            }
+            val head = heads[state.id] ?: createHead(state, defaultX, defaultY)
+            head.view.removeAllViews()
+            head.view.addView(avatarView(faceFor(state.id, state.avatarUrl), 86, state.name, unreadCount(state.id)),
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            head.view.contentDescription = avatarContent(state)
+            if (!animating) {
+                head.springX.position = x; head.springX.endValue = x; head.springX.velocity = 0.0
+                head.springY.position = rowY.toDouble(); head.springY.endValue = rowY.toDouble(); head.springY.velocity = 0.0
+                layoutHead(head, x, rowY.toDouble())
+            } else {
+                head.springX.endValue = x
+                head.springY.endValue = rowY.toDouble()
+                startMotion()
+            }
+        }
+    }
+
+    private fun createHead(state: BotState, x: Int, y: Int): Head {
+        val params = overlayParams(headSize, headSize, x, y, focusable = false)
+        val view = FrameLayout(context).apply {
+            isClickable = true
+            setOnTouchListener { _, event -> onHeadTouch(state.id, event) }
+        }
+        val head = Head(state.id, view, params,
+            BubbleMotion.Spring(x.toDouble()), BubbleMotion.Spring(y.toDouble()))
+        heads[state.id] = head
+        runCatching { manager.addView(view, params) }
+        return head
+    }
+
+    private fun removeHead(id: String) {
+        heads.remove(id)?.let { runCatching { manager.removeView(it.view) } }
+    }
+
+    private fun removeHeads() {
+        for (head in heads.values) runCatching { manager.removeView(head.view) }
+        heads.clear()
+        removeTrash()
+    }
+
+    private fun startMotion() {
+        if (animating) return
+        animating = true
+        lastFrameNs = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun checkReflow() {
+        val w = screenWidth
+        val h = screenHeight
+        if (w == lastScreenW && h == lastScreenH) return
+        flungBotId = null
+        lastScreenW = w; lastScreenH = h
+        chatParams?.let { params ->
+            val cw = params.width.coerceAtMost(w).coerceAtLeast(1)
+            val ch = params.height.coerceAtMost(h).coerceAtLeast(1)
+            params.width = cw; params.height = ch
+            params.x = params.x.coerceIn(0, (w - cw).coerceAtLeast(0))
+            params.y = params.y.coerceIn(0, (h - ch).coerceAtLeast(0))
+            chat?.let { runCatching { manager.updateViewLayout(it, params) } }
+        }
+        val top = topBotId()?.let { heads[it] } ?: return
+        val (x, y, side) = BubbleMotion.reflow(
+            top.springX.position, top.springY.position, headSize, headSize,
+            w, h, snapOffset, onRight)
+        onRight = side
+        top.springX.position = x; top.springX.endValue = x
+        top.springY.position = y; top.springY.endValue = y
+        layoutHead(top, x, y)
+        renderHeads()
+    }
+
+    private var downX = 0f
+    private var downY = 0f
+    private var startX = 0.0
+    private var startY = 0.0
+    private var moved = false
+    private var velocityTracker: VelocityTracker? = null
+
+    private fun onHeadTouch(botId: String, event: MotionEvent): Boolean {
+        val head = heads[botId] ?: return false
+        val isTop = botId == topBotId()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX; downY = event.rawY
+                startX = head.springX.position; startY = head.springY.position
+                moved = false
+                overTrash = false
+                if (isTop) {
+                    draggingBotId = botId
+                    head.springX.config = BubbleMotion.DRAGGING
+                    head.springY.config = BubbleMotion.DRAGGING
+                    head.springX.endValue = head.springX.position
+                    head.springY.endValue = head.springY.position
+                    head.view.scaleX = 0.9f; head.view.scaleY = 0.9f
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain()
+                    trackVelocity(event)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!isTop) return true
+                val dx = event.rawX - downX
+                val dy = event.rawY - downY
+                if (abs(dx) + abs(dy) > dip(6)) {
+                    moved = true
+                    if (trash == null) showTrash()
+                }
+                trackVelocity(event)
+                head.springX.position = (startX + dx).toDouble()
+                head.springY.position = (startY + dy).coerceIn(0.0, (screenHeight - headSize).coerceAtLeast(0).toDouble())
+                head.springX.endValue = head.springX.position
+                head.springY.endValue = head.springY.position
+                layoutHead(head, head.springX.position, head.springY.position)
+                if (moved) {
+                    val bounds = trashBounds()
+                    val pad = dip(24)
+                    val zone = Rect(bounds.left - pad, bounds.top - pad, bounds.right + pad, bounds.bottom + pad)
+                    val center = Rect((head.springX.position + headSize / 2 - dip(24)).toInt(),
+                        (head.springY.position + headSize / 2 - dip(24)).toInt(),
+                        (head.springX.position + headSize / 2 + dip(24)).toInt(),
+                        (head.springY.position + headSize / 2 + dip(24)).toInt())
+                    setTrashHighlight(Rect.intersects(center, zone))
+                }
+                startMotion()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!isTop) {
+                    if (rowOpen) openChat(botId, bots[botId]?.threadId.orEmpty())
+                    else expandRow()
+                    return true
+                }
+                draggingBotId = null
+                head.view.scaleX = 1f; head.view.scaleY = 1f
+                val captured = moved && overTrash
+                removeTrash()
+                if (captured) {
                     overTrash = false
-                    true
+                    hideAll()
+                    Toast.makeText(context, "Bubbles hidden", Toast.LENGTH_SHORT).show()
+                    return true
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dip(6)) moved = true
-                    hubX = (startX + dx).coerceIn(0, (screenWidth - dip(150)).coerceAtLeast(0))
-                    hubY = (startY + dy).coerceIn(0, (screenHeight - dip(130)).coerceAtLeast(0))
-                    runCatching { manager.updateViewLayout(container, params.apply { this.x = hubX; this.y = hubY }) }
-                    if (moved) {
-                        if (trash == null) showTrash()
-                        val center = Rect(hubX + dip(8), hubY + dip(36),
-                            hubX + dip(8) + dip(86), hubY + dip(36) + dip(86))
-                        val pad = dip(24)
-                        val zone = trashBounds().apply { inset(-pad, -pad, -pad, -pad) }
-                        val hit = Rect.intersects(center, zone)
-                        if (hit != overTrash) {
-                            overTrash = hit
-                            trash?.background = android.graphics.drawable.GradientDrawable().apply {
-                                shape = android.graphics.drawable.GradientDrawable.OVAL
-                                setColor(Color.parseColor(if (hit) "#e84b3f" else "#cc23232e"))
-                                setStroke(dip(2), Color.parseColor("#ffffff"))
-                            }
-                        }
-                    }
-                    true
+                if (!moved) {
+                    if (rowOpen && isTop) removeRow() else if (rowOpen) openChat(botId, bots[botId]?.threadId.orEmpty()) else expandRow()
+                    return true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (moved && overTrash) {
-                        removeTrash()
-                        hideAll()
-                        Toast.makeText(context, "Bubbles hidden", Toast.LENGTH_SHORT).show()
-                    } else {
-                        removeTrash()
-                        if (moved) {
-                            prefs.edit().putInt("x", hubX).putInt("y", hubY).apply()
-                            if (dockOpen) showDock()
-                        } else {
-                            closeChat()
-                            dockOpen = !dockOpen
-                            if (dockOpen) showDock() else removeDock()
-                        }
-                    }
-                    true
+                val tracker = velocityTracker
+                var xVelocity = 0f
+                if (tracker != null) {
+                    trackVelocity(event)
+                    tracker.computeCurrentVelocity(1000)
+                    xVelocity = tracker.xVelocity * 2f
+                    tracker.recycle()
+                    velocityTracker = null
                 }
-                else -> false
+                val (snapX, side) = BubbleMotion.resolveSnap(head.springX.position, headSize, screenWidth, snapOffset)
+                onRight = side
+                flungBotId = if (BubbleMotion.isFling(xVelocity.toDouble())) botId else null
+                head.springX.config = if (flungBotId != null) BubbleMotion.DRAGGING else BubbleMotion.NOT_DRAGGING
+                head.springX.velocity = BubbleMotion.flingVelocity(
+                    xVelocity.toDouble(), head.springX.position, headSize, screenWidth, dip(10), head.springX.config.friction)
+                head.springX.endValue = snapX
+                head.springY.config = BubbleMotion.NOT_DRAGGING
+                head.springY.endValue = head.springY.position.coerceIn(0.0, (screenHeight - headSize).coerceAtLeast(0).toDouble())
+                startMotion()
+                return true
             }
-        }
-        container.setOnLongClickListener {
-            hideAll()
-            Toast.makeText(context, "Floating bubbles hidden", Toast.LENGTH_SHORT).show()
-            true
-        }
-        hub = container
-        runCatching { manager.addView(container, params) }
-    }
-
-    private fun renderHub(newest: BotState?) {
-        val container = hub ?: return
-        container.removeAllViews()
-        val fan = bots.values.filter { it.id != newest?.id }.takeLast(3).asReversed()
-        fan.forEachIndexed { index, state ->
-            val view = avatarView(faceFor(state.id, state.avatarUrl), 48, state.name, false)
-            val offset = 3 - index
-            view.layoutParams = FrameLayout.LayoutParams(dip(48), dip(48)).apply {
-                leftMargin = dip(10 + offset * 22)
-                topMargin = dip(6 + offset * 12)
+            MotionEvent.ACTION_CANCEL -> {
+                if (isTop) {
+                    draggingBotId = null
+                    flungBotId = null
+                    head.view.scaleX = 1f; head.view.scaleY = 1f
+                    velocityTracker?.recycle(); velocityTracker = null
+                    removeTrash()
+                    val (snapX, side) = BubbleMotion.resolveSnap(head.springX.position, headSize, screenWidth, snapOffset)
+                    onRight = side
+                    head.springX.config = BubbleMotion.NOT_DRAGGING
+                    head.springX.endValue = snapX
+                    head.springY.config = BubbleMotion.NOT_DRAGGING
+                    head.springY.endValue = head.springY.position.coerceIn(0.0, (screenHeight - headSize).coerceAtLeast(0).toDouble())
+                    startMotion()
+                }
+                return true
             }
-            container.addView(view)
+            else -> return false
         }
-        val main = avatarView(newest?.let { faceFor(it.id, it.avatarUrl) }, 86, newest?.name ?: "S", unread.isNotEmpty())
-        main.layoutParams = FrameLayout.LayoutParams(dip(86), dip(86)).apply {
-            leftMargin = dip(8); topMargin = dip(36)
-        }
-        container.addView(main)
     }
 
-    private fun removeHub() {
-        hub?.let { view -> runCatching { manager.removeView(view) } }
-        hub = null
+    private fun trackVelocity(event: MotionEvent) {
+        val screenEvent = MotionEvent.obtain(event)
+        screenEvent.setLocation(event.rawX, event.rawY)
+        velocityTracker?.addMovement(screenEvent)
+        screenEvent.recycle()
     }
 
-    private fun showDock() {
-        removeDock()
-        if (bots.isEmpty()) return
-        dockOpen = true
-        val pill = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = dip(45).toFloat()
-                setColor(Color.parseColor("#e614141d"))
-                setStroke(dip(1), Color.parseColor("#33ffffff"))
-            })
-            setPadding(dip(12), dip(14), dip(12), dip(14))
-        }
-        val rows = bots.values.take(5)
-        for (state in rows) {
-            val row = avatarView(faceFor(state.id, state.avatarUrl), 58, state.name, state.id in unread).apply {
-                setOnClickListener { openChat(state.id, state.threadId) }
-            }
-            pill.addView(row, LinearLayout.LayoutParams(dip(62), dip(68)))
-        }
-        val more = TextView(context).apply {
-            text = "⋯"
-            textSize = 22f
-            setTextColor(Color.parseColor("#d7d7e4"))
-            gravity = Gravity.CENTER
-            setOnClickListener { openFullApp(null, "") }
-        }
-        pill.addView(more, LinearLayout.LayoutParams(dip(62), dip(48)))
-
-        val width = dip(96)
-        val height = dip(36 + rows.size * 70 + 48)
-        val (hx, hy) = hubPosition()
-        val onRight = hx + dip(150) > screenWidth / 2
-        val x = if (onRight) (hx - width - dip(8)).coerceAtLeast(0) else (hx + dip(150) + dip(8))
-        val y = (hy + dip(20)).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
-        dock = pill
-        runCatching { manager.addView(pill, overlayParams(width, height, x, y, focusable = false)) }
+    private fun expandRow() {
+        closeChat()
+        rowOpen = true
+        startMotion()
+        renderHeads()
+        heads.values.lastOrNull()?.view?.announceForAccessibility("Chat bubbles expanded")
     }
 
-    private fun removeDock() {
-        dock?.let { runCatching { manager.removeView(it) } }
-        dock = null
-        dockOpen = false
+    private fun removeRow() {
+        if (!rowOpen) return
+        rowOpen = false
+        startMotion()
+        renderHeads()
+        heads.values.lastOrNull()?.view?.announceForAccessibility("Chat bubbles collapsed")
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildChatWebView(botId: String, threadId: String): WebView {
         val view = WebView(context)
         view.setBackgroundColor(Color.parseColor("#0b0b0f"))
+        view.contentDescription = "${bots[botId]?.name ?: botId} chat"
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -551,15 +753,17 @@ class FloatingBubbles(
         handler.post {
             val state = bots[botId]
             val resolvedThread = threadId.ifBlank { state?.threadId.orEmpty() }
-            removeDock()
+            removeRow()
             closeChat()
             val view = buildChatWebView(botId, resolvedThread)
             val width = (screenWidth - dip(150)).coerceAtMost(dip(820)).coerceAtLeast(dip(320))
             val height = (screenHeight - dip(180)).coerceAtMost(dip(1320)).coerceAtLeast(dip(400))
             val (hx, hy) = hubPosition()
-            val x = (hx + dip(75) - width / 2).coerceIn(dip(8), (screenWidth - width - dip(8)).coerceAtLeast(0))
-            val y = (hy + dip(86) - height / 2).coerceIn(dip(12), (screenHeight - height - dip(12)).coerceAtLeast(0))
-            val params = overlayParams(width, height, x, y, focusable = true)
+            val x = (hx + headSize / 2 - width / 2).coerceIn(dip(8), (screenWidth - width - dip(8)).coerceAtLeast(0))
+            val y = (hy + headSize - height / 2).coerceIn(dip(12), (screenHeight - height - dip(12)).coerceAtLeast(0))
+            val params = overlayParams(width, height, x, y, focusable = true).apply {
+                flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            }
             var dragging = false
             var downX = 0f
             var downY = 0f
@@ -597,6 +801,7 @@ class FloatingBubbles(
             }
             chatWebView = view
             chat = shell
+            chatParams = params
             runCatching { manager.addView(shell, params) }
             markThreadRead(resolvedThread, botId)
         }
@@ -607,12 +812,13 @@ class FloatingBubbles(
         chatWebView?.destroy()
         chat = null
         chatWebView = null
+        chatParams = null
     }
 
     fun openFullApp(botId: String?, threadId: String) {
         handler.post {
             closeChat()
-            removeDock()
+            removeRow()
             val activity = MainActivity.instance
             val intent = if (activity != null) Intent(activity, MainActivity::class.java) else Intent(context, MainActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -629,8 +835,9 @@ class FloatingBubbles(
             hidden = true
             removeTrash()
             closeChat()
-            removeDock()
-            removeHub()
+            removeHeads()
+            rowOpen = false
+            flungBotId = null
         }
     }
 
@@ -650,16 +857,17 @@ class FloatingBubbles(
         }
         handler.post {
             unread.remove(botId)
-            bots[botId]?.let { renderHub(it) }
-            if (dockOpen) showDock()
+            for (id in ids) notificationRows.remove(id)
+            renderHeads()
         }
     }
 
     fun destroy() {
         handler.post {
             closeChat()
-            removeDock()
-            removeHub()
+            removeHeads()
+            rowOpen = false
+            flungBotId = null
         }
     }
 
