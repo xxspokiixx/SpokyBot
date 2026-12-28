@@ -76,6 +76,13 @@ class BubbleMotionTest {
     }
 
     @Test
+    fun tap_opensChatWhenRowExpandedOrOnlyOneBubble() {
+        assertTrue(BubbleMotion.shouldOpenChatOnTap(rowOpen = true, visibleCount = 3))
+        assertTrue(BubbleMotion.shouldOpenChatOnTap(rowOpen = false, visibleCount = 1))
+        assertFalse(BubbleMotion.shouldOpenChatOnTap(rowOpen = false, visibleCount = 3))
+    }
+
+    @Test
     fun flingVelocity_thresholdsAndCaps() {
         assertFalse(BubbleMotion.isFling(3000.0))
         assertTrue(BubbleMotion.isFling(-4000.0))

@@ -13,8 +13,8 @@ android {
         // own data directory, which the proot'ed Linux environment (binaries inside
         // files/linux) needs — the Termux precedent. Test-only, never store-distributed.
         targetSdk = 28
-        versionCode = 7737000
-        versionName = "0.7737.0"
+        versionCode = 7742000
+        versionName = "0.7742.0"
     }
 
     // One key for every build, so a release can replace the previous install. CI's generated debug

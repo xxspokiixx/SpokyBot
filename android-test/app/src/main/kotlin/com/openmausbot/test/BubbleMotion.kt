@@ -105,6 +105,9 @@ internal object BubbleMotion {
     fun stackedX(topX: Double, index: Int, peek: Int, onRight: Boolean): Double =
         topX + (if (onRight) -1 else 1) * index * peek.toDouble()
 
+    /** A tap opens the chat when the row is already expanded or there is only one bubble. */
+    fun shouldOpenChatOnTap(rowOpen: Boolean, visibleCount: Int): Boolean = rowOpen || visibleCount <= 1
+
     fun isFling(xVelocity: Double): Boolean = xVelocity < -FLING_THRESHOLD || xVelocity > FLING_THRESHOLD
 
     /** Bounds a release velocity so a flung bubble cannot outrun its spring target. */

@@ -394,8 +394,8 @@ class FloatingBubbles(
     private fun overlayParams(w: Int, h: Int, x: Int, y: Int, focusable: Boolean): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or when {
                 focusable -> 0
-                windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> 0
-                else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
             }
         return WindowManager.LayoutParams(w, h, windowType,
             flags, android.graphics.PixelFormat.TRANSLUCENT).apply {
@@ -586,13 +586,22 @@ class FloatingBubbles(
         val head = heads[botId] ?: return false
         val isTop = botId == topBotId()
         when (event.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> {
+                if (rowOpen) {
+                    handler.removeCallbacks(collapseRow)
+                    handler.postDelayed(collapseRow, 180L)
+                }
+                return true
+            }
             MotionEvent.ACTION_DOWN -> {
+                handler.removeCallbacks(collapseRow)
                 downX = event.rawX; downY = event.rawY
                 startX = head.springX.position; startY = head.springY.position
                 moved = false
                 overTrash = false
                 if (isTop) {
                     draggingBotId = botId
+                    flungBotId = null
                     head.springX.config = BubbleMotion.DRAGGING
                     head.springY.config = BubbleMotion.DRAGGING
                     head.springX.endValue = head.springX.position
@@ -610,6 +619,7 @@ class FloatingBubbles(
                 val dy = event.rawY - downY
                 if (abs(dx) + abs(dy) > dip(6)) {
                     moved = true
+                    handler.removeCallbacks(collapseRow)
                     if (trash == null) showTrash()
                 }
                 trackVelocity(event)
@@ -632,23 +642,28 @@ class FloatingBubbles(
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (!isTop) {
-                    if (rowOpen) openChat(botId, bots[botId]?.threadId.orEmpty())
-                    else expandRow()
+                handler.removeCallbacks(collapseRow)
+                if (isTop) {
+                    draggingBotId = null
+                    head.view.scaleX = 1f; head.view.scaleY = 1f
+                    head.springX.config = BubbleMotion.NOT_DRAGGING
+                    head.springY.config = BubbleMotion.NOT_DRAGGING
+                }
+                if (!moved) {
+                    if (BubbleMotion.shouldOpenChatOnTap(rowOpen, visibleBots().size)) {
+                        openChat(botId, bots[botId]?.threadId.orEmpty())
+                    } else {
+                        expandRow()
+                    }
                     return true
                 }
-                draggingBotId = null
-                head.view.scaleX = 1f; head.view.scaleY = 1f
+                if (!isTop) return true
                 val captured = moved && overTrash
                 removeTrash()
                 if (captured) {
                     overTrash = false
                     hideAll()
                     Toast.makeText(context, "Bubbles hidden", Toast.LENGTH_SHORT).show()
-                    return true
-                }
-                if (!moved) {
-                    if (rowOpen && isTop) removeRow() else if (rowOpen) openChat(botId, bots[botId]?.threadId.orEmpty()) else expandRow()
                     return true
                 }
                 val tracker = velocityTracker
@@ -700,7 +715,14 @@ class FloatingBubbles(
         screenEvent.recycle()
     }
 
+    // ACTION_OUTSIDE arrives on ACTION_DOWN before a different head's ACTION_UP, so collapsing
+    // immediately would remove the row under the tap; deferring lets the head cancel it.
+    private val collapseRow = Runnable {
+        if (rowOpen && draggingBotId == null) removeRow()
+    }
+
     private fun expandRow() {
+        handler.removeCallbacks(collapseRow)
         closeChat()
         rowOpen = true
         startMotion()
@@ -709,6 +731,7 @@ class FloatingBubbles(
     }
 
     private fun removeRow() {
+        handler.removeCallbacks(collapseRow)
         if (!rowOpen) return
         rowOpen = false
         startMotion()
@@ -833,6 +856,7 @@ class FloatingBubbles(
     fun hideAll() {
         handler.post {
             hidden = true
+            handler.removeCallbacks(collapseRow)
             removeTrash()
             closeChat()
             removeHeads()
@@ -864,6 +888,7 @@ class FloatingBubbles(
 
     fun destroy() {
         handler.post {
+            handler.removeCallbacks(collapseRow)
             closeChat()
             removeHeads()
             rowOpen = false
