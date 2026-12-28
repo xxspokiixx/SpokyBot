@@ -1,18 +1,25 @@
 package com.openmausbot.test
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -23,6 +30,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.VelocityTracker
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -56,6 +64,7 @@ class FloatingBubbles(
         val params: WindowManager.LayoutParams,
         val springX: BubbleMotion.Spring,
         val springY: BubbleMotion.Spring,
+        var viewKey: String = "",
     )
 
     // TYPE_ACCESSIBILITY_OVERLAY needs the AccessibilityService's own window token, not the
@@ -72,9 +81,21 @@ class FloatingBubbles(
     private val bots = LinkedHashMap<String, BotState>()
     private val unread = LinkedHashSet<String>()
     private val notificationRows = LinkedHashMap<String, JSONObject>()
-    private val avatars = HashMap<String, Bitmap?>()
+    private val avatarDrawables = HashMap<String, Drawable?>()
     private val botFaces = HashMap<String, Bitmap>()
+    private var botFacesVersion = 0
     private val heads = LinkedHashMap<String, Head>()
+    private val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenLock()
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> onScreenUnlock()
+            }
+        }
+    }
+    private var screenLocked = false
+    private var restoreAfterUnlock = false
 
     private var trash: View? = null
     private var overTrash = false
@@ -95,10 +116,10 @@ class FloatingBubbles(
     @Volatile private var appForeground = true
     @Volatile private var lastPollAt = 0L
 
-    private val headSize get() = dip(86)
-    private val rowPadding get() = dip(6)
-    private val stackPeek get() = dip(22)
-    private val snapOffset get() = BubbleMotion.snapOffsetPx(-10f, context.resources.displayMetrics.density)
+    private val headSize get() = dip(64)
+    private val rowPadding get() = dip(5)
+    private val stackPeek get() = dip(17)
+    private val snapOffset get() = BubbleMotion.snapOffsetPx(-8f, context.resources.displayMetrics.density)
 
     private val frameCallback: Choreographer.FrameCallback = Choreographer.FrameCallback { now ->
         val dt = if (lastFrameNs == 0L) 1.0 / 60.0 else (now - lastFrameNs) / 1_000_000_000.0
@@ -156,6 +177,40 @@ class FloatingBubbles(
         hubX = prefs.getInt("x", -1)
         hubY = prefs.getInt("y", -1)
         onRight = prefs.getBoolean("right", true)
+        runCatching {
+            context.registerReceiver(screenReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            })
+        }
+        if (keyguard?.isKeyguardLocked == true) {
+            screenLocked = true
+            removeHeads()
+            closeChat()
+        }
+    }
+
+    private fun isLocked(): Boolean = screenLocked || keyguard?.isKeyguardLocked == true
+
+    private fun onScreenLock() {
+        handler.post {
+            restoreAfterUnlock = restoreAfterUnlock || heads.isNotEmpty() || chat != null
+            screenLocked = true
+            rowOpen = false
+            hideAll()
+        }
+    }
+
+    private fun onScreenUnlock() {
+        handler.post {
+            if (keyguard?.isKeyguardLocked == true) return@post
+            val restore = restoreAfterUnlock || unread.isNotEmpty()
+            screenLocked = false
+            restoreAfterUnlock = false
+            hidden = false
+            if (restore) renderHeads()
+        }
     }
 
     private fun dip(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
@@ -203,11 +258,18 @@ class FloatingBubbles(
                 }.getOrNull()
                 if (bitmap != null) botFaces[botId] = bitmap
             }
+            botFacesVersion++
             renderHeads()
         }
     }
 
-    private fun faceFor(botId: String, url: String?): Bitmap? = botFaces[botId] ?: avatars[url]
+    private fun faceFor(botId: String, url: String?): Drawable? {
+        val fromUrl = url?.let { avatarDrawables[it] }
+        if (fromUrl is Animatable) return fromUrl
+        val face = botFaces[botId]
+        if (face != null) return BitmapDrawable(context.resources, face)
+        return fromUrl
+    }
 
     /** Called from the WebView bridge when a bot message notification fires while the app is visible. */
     fun showForNotification(botId: String, threadId: String, avatarUrl: String, title: String, body: String): Boolean {
@@ -228,6 +290,7 @@ class FloatingBubbles(
 
     fun setAppForeground(foreground: Boolean) {
         appForeground = foreground
+        if (foreground) onScreenUnlock()
     }
 
     /** The WebView can auto-read a reply as it settles, so the poll also raises the hub for new read rows. */
@@ -299,18 +362,18 @@ class FloatingBubbles(
     private fun visibleBots(): List<BotState> = bots.values.toList().takeLast(6)
 
     private fun newAvatar(botId: String, url: String?) {
-        if (url.isNullOrBlank() || avatars.containsKey(url)) return
-        avatars[url] = null
+        if (url.isNullOrBlank() || avatarDrawables.containsKey(url)) return
+        avatarDrawables[url] = null
         bg.launch {
-            val bitmap = loadAvatar(url)
+            val drawable = loadAvatar(url)
             handler.post {
-                avatars[url] = bitmap
+                avatarDrawables[url] = drawable
                 renderHeads()
             }
         }
     }
 
-    private fun loadAvatar(url: String): Bitmap? = runCatching {
+    private fun loadAvatar(url: String): Drawable? = runCatching {
         val absolute = if (url.startsWith("http")) url else NodeHostService.BASE_URL + url
         val conn = URL(absolute).openConnection() as java.net.HttpURLConnection
         conn.connectTimeout = 2000
@@ -319,12 +382,13 @@ class FloatingBubbles(
         if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
         val bytes = conn.inputStream.use { it.readBytes() }
         if (Build.VERSION.SDK_INT >= 28) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(bytes)) { decoder, _, _ ->
+            // decodeDrawable keeps GIF/WebP animation; decodeBitmap only ever gave the first frame.
+            ImageDecoder.decodeDrawable(ImageDecoder.createSource(bytes)) { decoder, _, _ ->
                 // Hardware bitmaps cannot be used by BitmapShader on a software Canvas (Android 16).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         } else {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { BitmapDrawable(context.resources, it) }
         }
     }.getOrNull()
 
@@ -361,16 +425,29 @@ class FloatingBubbles(
         return if (count > 0) "$name, $count unread messages" else "$name chathead"
     }
 
-    private fun avatarView(bitmap: Bitmap?, sizeDp: Int, label: String, count: Int): FrameLayout {
+    private fun avatarView(face: Drawable?, sizeDp: Int, label: String, count: Int): FrameLayout {
         val box = FrameLayout(context)
         val size = dip(sizeDp)
+        val animated = face as? Animatable
         val circle = ImageView(context).apply {
             layoutParams = FrameLayout.LayoutParams(size, size)
-            setImageBitmap(roundBitmap(bitmap, size, label))
+            if (animated != null) {
+                setImageDrawable(face)
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setOval(0, 0, view.width, view.height)
+                    }
+                }
+                animated.start()
+            } else {
+                val bitmap = (face as? BitmapDrawable)?.bitmap
+                setImageBitmap(roundBitmap(bitmap, size, label))
+            }
         }
         box.addView(circle)
         if (count > 0) {
-            val dot = dip(if (sizeDp >= 70) 26 else 20)
+            val dot = dip(if (sizeDp >= 70) 26 else 15)
             val text = TextView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(dot, dot).apply {
                     gravity = Gravity.TOP or Gravity.RIGHT
@@ -379,11 +456,11 @@ class FloatingBubbles(
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.OVAL
                     setColor(Color.parseColor("#ff3f55"))
-                    setStroke(dip(3), Color.parseColor("#15151e"))
+                    setStroke(dip(2), Color.parseColor("#15151e"))
                 }
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                textSize = 11f
+                textSize = 10f
                 this.text = if (count > 99) "99+" else count.toString()
             }
             box.addView(text)
@@ -414,8 +491,9 @@ class FloatingBubbles(
     }
 
     private fun trashBounds(): Rect {
-        val size = dip(112)
-        return Rect((screenWidth - size) / 2, screenHeight - dip(190), (screenWidth + size) / 2, screenHeight - dip(190) + size)
+        val size = dip(84)
+        val top = screenHeight - dip(165)
+        return Rect((screenWidth - size) / 2, top, (screenWidth + size) / 2, top + size)
     }
 
     private fun masterBallBitmap(size: Int): Bitmap {
@@ -450,7 +528,7 @@ class FloatingBubbles(
                 setStroke(dip(2), Color.parseColor("#66ffffff"))
             }
             addView(ImageView(context).apply {
-                setImageBitmap(masterBallBitmap(dip(76)))
+                setImageBitmap(masterBallBitmap(dip(57)))
             }, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         trash = box
@@ -482,7 +560,16 @@ class FloatingBubbles(
         runCatching { manager.updateViewLayout(head.view, head.params) }
     }
 
+    private fun stopHeadAvatar(head: Head) {
+        (head.view.getChildAt(0) as? ImageView)?.drawable?.let { (it as? Animatable)?.stop() }
+    }
+
     private fun renderHeads() {
+        if (isLocked()) {
+            removeHeads()
+            closeChat()
+            return
+        }
         checkReflow()
         val visible = visibleBots()
         if (visible.isEmpty()) {
@@ -504,9 +591,15 @@ class FloatingBubbles(
                 BubbleMotion.stackedX(snapX, visible.lastIndex - index, stackPeek, onRight)
             }
             val head = heads[state.id] ?: createHead(state, defaultX, defaultY)
-            head.view.removeAllViews()
-            head.view.addView(avatarView(faceFor(state.id, state.avatarUrl), 86, state.name, unreadCount(state.id)),
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            val count = unreadCount(state.id)
+            val key = "${botFacesVersion}|${state.name}|$count|${state.avatarUrl}|${avatarDrawables[state.avatarUrl] != null}"
+            if (head.viewKey != key) {
+                stopHeadAvatar(head)
+                head.view.removeAllViews()
+                head.view.addView(avatarView(faceFor(state.id, state.avatarUrl), 64, state.name, count),
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                head.viewKey = key
+            }
             head.view.contentDescription = avatarContent(state)
             if (!animating) {
                 head.springX.position = x; head.springX.endValue = x; head.springX.velocity = 0.0
@@ -534,11 +627,17 @@ class FloatingBubbles(
     }
 
     private fun removeHead(id: String) {
-        heads.remove(id)?.let { runCatching { manager.removeView(it.view) } }
+        heads.remove(id)?.let { head ->
+            stopHeadAvatar(head)
+            runCatching { manager.removeView(head.view) }
+        }
     }
 
     private fun removeHeads() {
-        for (head in heads.values) runCatching { manager.removeView(head.view) }
+        for (head in heads.values) {
+            stopHeadAvatar(head)
+            runCatching { manager.removeView(head.view) }
+        }
         heads.clear()
         removeTrash()
     }
@@ -774,6 +873,7 @@ class FloatingBubbles(
 
     fun openChat(botId: String, threadId: String) {
         handler.post {
+            if (isLocked()) return@post
             val state = bots[botId]
             val resolvedThread = threadId.ifBlank { state?.threadId.orEmpty() }
             removeRow()
@@ -889,6 +989,7 @@ class FloatingBubbles(
     fun destroy() {
         handler.post {
             handler.removeCallbacks(collapseRow)
+            runCatching { context.unregisterReceiver(screenReceiver) }
             closeChat()
             removeHeads()
             rowOpen = false
