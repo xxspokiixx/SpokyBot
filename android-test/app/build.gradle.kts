@@ -59,6 +59,20 @@ android {
     }
 }
 
+// Extraction on the device copies only paths listed in MANIFEST.txt, so a manifest that lags
+// behind the staged omb/ tree silently leaves assets (including the main UI bundle) out of the APK.
+tasks.register("syncOmbManifest") {
+    doLast {
+        val ombDir = file("src/main/assets/omb")
+        val paths = ombDir.walkTopDown()
+            .filter { it.isFile && it.name != "MANIFEST.txt" && it.name != "VERSION" }
+            .map { it.relativeTo(ombDir).invariantSeparatorsPath }
+            .sorted()
+        File(ombDir, "MANIFEST.txt").writeText(paths.joinToString("\n") + "\n")
+    }
+}
+tasks.named("preBuild") { dependsOn("syncOmbManifest") }
+
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
